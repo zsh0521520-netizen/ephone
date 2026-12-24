@@ -18,6 +18,151 @@
   opacity: .62;
 }
 
+#api-settings-screen .api-model-test-trigger {
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px 16px 12px;
+}
+
+#api-model-test-dialog {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  width: min(420px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  overflow: auto;
+  padding: 20px;
+  border: 1px solid var(--border-color);
+  border-radius: 18px;
+  background: var(--secondary-bg);
+  color: var(--text-primary);
+  font: inherit;
+  line-height: 1.45;
+  box-shadow: 0 12px 36px rgb(0 0 0 / 18%);
+}
+
+#api-model-test-dialog::backdrop {
+  background: rgb(0 0 0 / 38%);
+}
+
+#phone-screen.dark-mode #api-model-test-dialog {
+  color-scheme: dark;
+}
+
+#api-model-test-dialog [hidden] {
+  display: none;
+}
+
+#api-model-test-title {
+  margin: 0;
+  font-size: 1.2em;
+  font-weight: 650;
+}
+
+#api-model-test-target {
+  margin: 4px 0 16px;
+  color: var(--text-secondary);
+  font-size: 0.875em;
+  overflow-wrap: anywhere;
+}
+
+#api-model-test-message {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px 12px;
+  resize: vertical;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--secondary-bg);
+  color: inherit;
+  font: inherit;
+  font-size: max(1em, 16px);
+}
+
+#api-model-test-warning {
+  display: grid;
+  gap: 3px;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-inline-start: 3px solid #a45808;
+  border-radius: 4px;
+  background: #fff5e6;
+  color: #713b06;
+  font-size: 0.9em;
+  font-weight: 550;
+}
+
+#phone-screen.dark-mode #api-model-test-warning {
+  border-inline-start-color: #eea949;
+  background: #34271a;
+  color: #ffdb9d;
+}
+
+#api-model-test-dialog .api-model-test-acknowledgment {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+  padding-block: 4px;
+  cursor: pointer;
+}
+
+#api-model-test-ack {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--accent-color);
+}
+
+#api-model-test-status {
+  margin: 0;
+  font-weight: 650;
+}
+
+#api-model-test-output {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+#api-model-test-output:not(:empty) {
+  margin-top: 8px;
+}
+
+#api-model-test-dialog .api-model-test-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+#api-model-test-dialog button {
+  min-height: 40px;
+  padding: 7px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+#api-model-test-dialog #api-model-test-send:not(:disabled) {
+  border-color: transparent;
+  background: var(--accent-color);
+  color: var(--accent-text-color, #fff);
+}
+
+#api-model-test-dialog #api-model-test-send:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
 /* API 设置界面错误高亮 Shake 动画 */
 #api-settings-screen input.api-input-error,
 #api-settings-screen select.api-input-error {
@@ -117,6 +262,114 @@
   white-space: nowrap;
 }
 #api-settings-screen .feedback-entry-row .settings-right { flex: 0 0 auto; }
+
+#api-settings-screen .image-api-details {
+  border-top: 1px solid var(--border-color, #e5e5ea);
+}
+
+#phone-screen.dark-mode #api-settings-screen .image-api-details {
+  border-top-color: #48484a;
+}
+
+#api-settings-screen .google-imagen-preset-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+#api-settings-screen .google-imagen-preset-description {
+  margin: 0;
+  color: #636366;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+#phone-screen.dark-mode #api-settings-screen .google-imagen-preset-description {
+  color: #c7c7cc;
+}
+
+#api-settings-screen .google-imagen-preset-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+#api-settings-screen #google-imagen-preset-select {
+  flex: 1 1 124px;
+  width: auto;
+  min-height: 32px;
+}
+
+#api-settings-screen #google-imagen-preset-select,
+#api-settings-screen #google-imagen-model {
+  min-width: 0;
+  max-width: 100%;
+  font-family: inherit;
+  appearance: auto !important;
+  -webkit-appearance: auto !important;
+}
+
+#api-settings-screen :is(#google-imagen-preset-select, #google-imagen-model):focus-visible {
+  outline: 2px solid var(--accent-color, #007aff);
+  outline-offset: 2px;
+}
+
+#phone-screen.dark-mode #api-settings-screen :is(#google-imagen-preset-select, #google-imagen-model) {
+  color-scheme: dark;
+}
+
+#api-settings-screen .google-imagen-preset-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-inline-start: auto;
+  gap: 6px;
+}
+
+#api-settings-screen .google-imagen-preset-actions button {
+  font-family: inherit;
+}
+
+#api-settings-screen .google-imagen-preset-actions button:disabled {
+  opacity: .45;
+  cursor: default !important;
+}
+
+.google-imagen-preset-dialog #custom-modal {
+  width: min(280px, calc(100% - 32px));
+}
+
+.google-imagen-preset-dialog .google-imagen-preset-name {
+  display: block;
+  margin-bottom: 6px;
+  text-align: start;
+}
+
+.google-imagen-preset-dialog :is(input, button) {
+  font-family: inherit;
+}
+
+body:has(#phone-screen.dark-mode) .google-imagen-preset-dialog #custom-modal {
+  color: #f5f5f7;
+  background-color: #242426;
+}
+
+body:has(#phone-screen.dark-mode) .google-imagen-preset-dialog .custom-modal-body {
+  color: inherit;
+}
+
+body:has(#phone-screen.dark-mode) .google-imagen-preset-dialog .custom-modal-body input {
+  color: inherit;
+  background-color: #303032;
+  border-color: #535357;
+}
+
+body:has(#phone-screen.dark-mode) .google-imagen-preset-dialog .custom-modal-footer,
+body:has(#phone-screen.dark-mode) .google-imagen-preset-dialog .custom-modal-footer button {
+  border-color: #48484a;
+}
+
 #api-settings-screen .feedback-entry-btn.has-feedback-notice {
   max-width: 82px;
   overflow: hidden;
@@ -352,4 +605,71 @@
   #api-settings-screen .cas-tab {
     transition: none;
   }
+}
+#android-update-dialog {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(26rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  overflow: auto;
+  padding: 20px;
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+  background: var(--primary-bg, white);
+  color: var(--text-primary, #202124);
+  font: inherit;
+}
+
+#phone-screen.dark-mode #android-update-dialog {
+  background: var(--primary-bg, #1c1c1e);
+  color: var(--text-primary, #f5f5f7);
+}
+
+#android-update-dialog::backdrop {
+  background: rgb(0 0 0 / 40%);
+}
+
+#android-update-dialog h2 {
+  margin: 0 0 10px;
+  font-size: 1.18rem;
+}
+
+#android-update-dialog p {
+  margin: 8px 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+#android-update-version {
+  color: var(--text-secondary);
+}
+
+.android-update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.android-update-actions button {
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+#android-update-apply {
+  background: var(--accent-color, #0064d2);
+  border-color: transparent;
+  color: white;
+}
+
+#android-update-apply:disabled {
+  opacity: .55;
 }

@@ -32,7 +32,7 @@ async function handleCoupleSpaceScreenshotRequest(data) {
 }
 
 async function generateChatScreenshot(chat, data) {
-  const ctx = buildDiaryAiContext(chat);
+  const ctx = await buildDiaryAiContext(chat);
   const { proxyUrl, apiKey, model } = getCoupleSpaceApiConfig();
 
   // Step 1: Ask AI to pick a memorable conversation segment
@@ -72,20 +72,22 @@ ${msgList}
 
         const isGemini = proxyUrl === GEMINI_API_URL;
         let response;
+        const apiTrace = globalThis.ApiCallInspector?.step(null, "生成聊天截图内容", { path: "情侣空间 → 聊天截图", chat, trigger: data?.isAuto ? '自动任务' : undefined, target: { id: data?.itemId, type: "截图" } });
         if (isGemini) {
           const geminiConfig = toGeminiRequestData(model, apiKey, prompt, [{ role: 'user', content: '选一段对话截图吧' }]);
           if (geminiConfig.data && typeof geminiConfig.data === 'object' && !(geminiConfig.data instanceof FormData)) {
             geminiConfig.data.signal = controller.signal;
           }
-          response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, geminiConfig.data);
+          response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, { ...geminiConfig.data, apiTrace });
         } else {
           response = await fetchCoupleSpaceWithTimeout(`${proxyUrl}/v1/chat/completions`, {
+            apiTrace,
             method: 'POST',
             headers: getCoupleSpaceRequestHeaders(apiKey),
             body: JSON.stringify({
               model,
               messages: [{ role: 'system', content: prompt }, { role: 'user', content: '选一段对话截图吧' }],
-              temperature: 0.7
+              temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.7
             }),
             signal: controller.signal
           });
@@ -334,7 +336,7 @@ async function triggerAutoScreenshot(charId) {
   const { proxyUrl, apiKey, model } = getCoupleSpaceApiConfig();
   if (!proxyUrl || !model) return;
 
-  const ctx = buildDiaryAiContext(chat);
+  const ctx = await buildDiaryAiContext(chat);
 
   const prompt = `你是"${ctx.charName}"。根据你最近和"${ctx.myNickname}"的对话，判断是否有值得截图保存到相册的甜蜜/有趣/感动的对话片段。
 
@@ -346,17 +348,19 @@ ${ctx.shortTermMemory || '(无)'}
   try {
     const isGemini = proxyUrl === GEMINI_API_URL;
     let response;
+    const apiTrace = globalThis.ApiCallInspector?.step(null, "自动生成聊天截图内容", { path: "情侣空间 → 聊天截图", chat, trigger: '自动任务' });
     if (isGemini) {
       const geminiConfig = toGeminiRequestData(model, apiKey, prompt, [{ role: 'user', content: '想截图吗？' }]);
-      response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, geminiConfig.data);
+      response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, { ...geminiConfig.data, apiTrace });
     } else {
       response = await fetchCoupleSpaceWithTimeout(`${proxyUrl}/v1/chat/completions`, {
+        apiTrace,
         method: 'POST',
         headers: getCoupleSpaceRequestHeaders(apiKey),
         body: JSON.stringify({
           model,
           messages: [{ role: 'system', content: prompt }, { role: 'user', content: '想截图吗？' }],
-          temperature: 0.5
+          temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.5
         })
       });
     }

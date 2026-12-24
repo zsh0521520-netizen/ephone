@@ -173,7 +173,10 @@
           return `${sender}: ${h.content}`;
         }).join('\n');
 
-        await summarizeCallTranscript(record.chatId, transcriptText);
+        const apiOperation = globalThis.ApiCallInspector?.step(null, null, {
+          path: '通话记录', chat, trigger: '点手动总结', target: { id: record.id ?? record.timestamp, type: '通话记录' }
+        });
+        await summarizeCallTranscript(record.chatId, transcriptText, apiOperation);
 
         await showCustomAlert("总结成功", `手动总结已完成！新的记忆已添加到"${chat.name}"的长期记忆中。`);
 
@@ -222,7 +225,7 @@
       await db.chats.put(chat);
 
 
-      renderChatInterface(state.activeChatId);
+      renderChatInterface(state.activeChatId, { preserveScroll: true });
       renderChatList();
 
 

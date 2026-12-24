@@ -46,10 +46,13 @@
 
 
 
-      const maxMemory = parseInt(chat.settings.maxMemory) || 10;
+      const maxMemory = window.ShortTermMemory?.effectiveLimit(chat) ?? (parseInt(chat.settings.maxMemory) || 10);
       const historySlice = chat.history.filter(m => !m.isExcluded && m.type !== 'thought_chain_block').slice(-maxMemory);
       const filteredHistory = await filterHistoryWithDoNotSendRules(historySlice, chatId);
 
+      const macroSession = window.PromptMacros?.session();
+      const renderMacroEntry = (text, scope) => macroSession ? macroSession.render(text, scope) : Promise.resolve(text);
+      const routeObservation = window.ModelRouteObserver?.start(model);
       let worldBookContent = '';
       // 获取所有应该使用的世界书ID（包括手动选择的和全局的）
       let allWorldBookIds = [...(chat.settings.linkedWorldBookIds || [])];
@@ -61,19 +64,21 @@
       });
 
       if (allWorldBookIds.length > 0) {
-        const linkedContents = allWorldBookIds.map(bookId => {
+        const linkedContents = (await Promise.all(allWorldBookIds.map(async bookId => {
           const worldBook = state.worldBooks.find(wb => wb.id === bookId);
           if (!worldBook || !Array.isArray(worldBook.content)) return '';
-          const formattedEntries = worldBook.content
+          const formattedEntries = (await Promise.all(worldBook.content
             .filter(entry => entry.enabled !== false)
-            .map(entry => {
+            .map(async entry => {
+              const content = await renderMacroEntry(entry.content, 'worldbooks');
+              if (!content) return '';
               let entryString = `\n### 条目: ${entry.comment || '无备注'}\n`;
 
-              entryString += `**内容:**\n${entry.content}`;
+              entryString += `**内容:**\n${content}`;
               return entryString;
-            }).join('');
+            }))).join('');
           return formattedEntries ? `\n\n## 世界书: ${worldBook.name}\n${formattedEntries}` : '';
-        }).filter(Boolean).join('');
+        }))).filter(Boolean).join('');
         if (linkedContents) {
           worldBookContent = `# --- 世界书 (World Book) ---
 # 【最高优先级指令：绝对真理】
@@ -95,7 +100,10 @@ ${linkedContents}
       // 构建用于向量检索的查询词（如果有）
       const queryTextForVector = filteredHistory.slice(-5).map(m => typeof m.content === 'string' ? m.content : '').join(' ');
 
-      for (const member of chat.members) {
+      if (window.GroupMemory?.independent(chat)) {
+          longTermMemoryContext = await window.GroupMemory.context(chat, queryTextForVector);
+        } else {
+        for (const member of chat.members) {
         if (!allowMemberMemory(member)) continue;
         const memberChat = state.chats[member.id];
         if (memberChat) {
@@ -123,18 +131,22 @@ ${linkedContents}
       }
 
 
-      let linkedMemoryContext = '';
+      
+        }
+
+        let linkedMemoryContext = '';
       const memoryCount = chat.settings.linkedMemoryCount || 10;
       if (chat.settings.linkedMemoryChatIds && chat.settings.linkedMemoryChatIds.length > 0) {
 
       }
 
-      const membersList = chat.members.map(m => `- **${m.groupNickname}** (本名: ${m.originalName}): ${m.persona}`).join('\n');
+      const membersList = chat.members.map(m => `- **${m.groupNickname}** (本名: ${m.originalName}, actorId: ${JSON.stringify(String(m.id))}): ${m.persona}`).join('\n');
       const stickerContext = getGroupStickerContextForPrompt(chat);
       let aiAgeContext = getDynamicAgeContext(chat);
       let currencyExchangeContext = chat.settings.enableDynamicCurrency ? getCurrencyExchangeContext() : '';
 
       let systemPromptTemplate = window.getActiveChatPrompt ? window.getActiveChatPrompt('spectator') : '';
+      const network = window.CharacterNetwork;
       
       const contextMap = {
         'thoughtChainContextHead': thoughtChainContextHead,
@@ -150,13 +162,14 @@ ${linkedContents}
         'chat.name': chat.name,
         'longTermMemoryContext': longTermMemoryContext,
         'worldBookContent': worldBookContent,
+        'characterNetworkContext': network ? network.describe(network.plan(chat, { includeBaseDetails: false }), chat) : '',
         'linkedMemoryContext': linkedMemoryContext,
-        'historySliceStr': historySlice.map(msg => `${getDisplayNameInGroup(chat, msg.senderName)}: ${msg.content}`).join('\n'),
+        'historySliceStr': historySlice.map(msg => `${getDisplayNameInGroup(chat, msg.senderName, msg.senderId)}: ${msg.content}`).join('\n'),
         'membersList': membersList,
         'stickerContext': stickerContext
       };
       
-      systemPrompt = replaceTemplateVars(systemPromptTemplate, contextMap);
+      systemPrompt = replaceTemplateVars(macroSession ? await macroSession.prompt(systemPromptTemplate, 'spectator') : systemPromptTemplate, contextMap);
 
       systemPrompt = processPromptWithSettings(systemPrompt, 'spectator');
 
@@ -167,9 +180,12 @@ ${linkedContents}
         systemPrompt += `\n# 【【【线下聚会模式 (最高优先级)】】】\n- **当前情景**: 你们现在正处于【线下现实聚会】状态，不在网络群聊中！大家正面对面聚在一起。\n- **现场人员**: 现场有【${participantNames}】（注意：本次聚会用户不在场）。\n- **行为规范**: \n  - 你们可以产生互相的肢体接触、观察对方的神态、注意周围的环境。\n  - 请在发言的文本内容中，像小说一样自然地加入动作、神态、环境描写（建议将动作描写用括号或星号包裹，比如：*喝了一口咖啡*）。\n  - 绝不能表现出"正在用手机打字群聊"的状态！\n  - **【重要字数要求】**: 每个角色的单次回复文本长度必须在 ${minLength} 到 ${maxLength} 字之间。\n  - **绝对注意**: 这个字数限制是针对【每一个发言的角色】单独计算的，绝不是所有人的字数总和！请确保每个人的描写都足够充实。\n`;
       }
 
+      systemPrompt += window.CharacterIdentity.buildContext(chat);
+      if (network) systemPrompt = await network.complete(systemPrompt, chat, { baseline: worldBookContent, renderEntry: renderMacroEntry });
+      systemPrompt += window.RemarkNames.narrationGuidance(chat);
       let messagesPayload = filteredHistory.map(msg => ({
         role: 'user',
-        content: `${getDisplayNameInGroup(chat, msg.senderName)}: ${msg.content}`
+        content: `${getDisplayNameInGroup(chat, msg.senderName, msg.senderId)}: ${msg.content}`
       }));
 
       if (typeof ThoughtChainManager !== 'undefined' && ThoughtChainManager.enabled) {
@@ -177,11 +193,13 @@ ${linkedContents}
       }
 
       let isGemini = proxyUrl.includes('generativelanguage.googleapis.com');
+      systemPrompt = window.PromptMacros?.autoGeminiHead?.(systemPrompt, model, isGemini) ?? systemPrompt;
       let response;
 
+      const apiTrace = globalThis.ApiCallInspector?.step(null, "让围观群继续发言", { path: "聊天 → 围观群聊", chat, trigger: '手动操作', message: chat.history?.findLast(message => !message.isHidden) });
       if (isGemini) {
         let geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messagesPayload);
-        response = await fetch(geminiConfig.url, geminiConfig.data);
+        response = await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace });
       } else {
       let reqBody = {
             model: model,
@@ -189,19 +207,22 @@ ${linkedContents}
               role: 'system',
               content: systemPrompt
             }, ...messagesPayload],
-            temperature: state.globalSettings.apiTemperature || 0.9
+            temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.9
         };
         if (state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined) reqBody.top_p = state.globalSettings.apiTopP;
         if (state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens > 0) reqBody.max_tokens = state.globalSettings.apiMaxTokens;
         if (state.globalSettings.apiPresencePenaltyEnabled && state.globalSettings.apiPresencePenalty !== undefined) reqBody.presence_penalty = state.globalSettings.apiPresencePenalty;
         if (state.globalSettings.apiFrequencyPenaltyEnabled && state.globalSettings.apiFrequencyPenalty !== undefined) reqBody.frequency_penalty = state.globalSettings.apiFrequencyPenalty;
-        response = await fetch(`${proxyUrl}/v1/chat/completions`, {
+        const prepared = window.ModelPromptCache?.request(proxyUrl, apiKey, reqBody);
+        response = await fetch(prepared?.url || `${proxyUrl}/v1/chat/completions`, {
+          apiTrace,
           method: 'POST',
-          headers: {
+          headers: prepared?.headers || {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${apiKey}`
           },
-          body: JSON.stringify(reqBody)
+          body: JSON.stringify(prepared?.body || reqBody),
+          ...(prepared?.native ? { credentials: 'omit', redirect: 'error' } : {})
         });
       }
 
@@ -219,6 +240,8 @@ ${linkedContents}
       }
 
       const data = await response.json();
+      routeObservation?.observe(data);
+      window.ModelRouteObserver?.record(chat, routeObservation);
       const aiResponseContent = getGeminiResponseText(data);
       lastRawAiResponse = aiResponseContent;
       const messagesArray = parseAiResponse(aiResponseContent);
@@ -231,18 +254,8 @@ ${linkedContents}
       let messageTimestamp = Date.now();
       for (const msgData of messagesArray) {
 
-        if (!msgData || !msgData.type || !msgData.name) continue;
-
-        // 纠正AI可能返回群昵称而非本名的问题
-        if (chat.isGroup && msgData.name) {
-          const exactMember = chat.members.find(m => m.originalName === msgData.name);
-          if (!exactMember) {
-            const nicknameMember = chat.members.find(m => m.groupNickname === msgData.name);
-            if (nicknameMember) {
-              msgData.name = nicknameMember.originalName;
-            }
-          }
-        }
+        if (!msgData || !msgData.type) continue;
+        if (!await window.CharacterIdentity.prepare(chat, msgData, true)) continue;
 
         let aiMessage = null;
         const currentMessageTimestamp = messageTimestamp++;
@@ -250,6 +263,7 @@ ${linkedContents}
         const baseMessage = {
           role: 'assistant',
           senderName: msgData.name,
+          senderId: msgData.actorId || null,
           timestamp: currentMessageTimestamp
         };
 
@@ -267,6 +281,12 @@ ${linkedContents}
         }
 
         switch (msgData.type) {
+          case 'narration':
+          case 'system_message': {
+            const content = window.RemarkNames.generatedNarration(chat, msgData.content);
+            if (content) aiMessage = { ...baseMessage, role: 'system', type: msgData.type === 'narration' ? 'narration' : 'pat_message', content };
+            break;
+          }
           case 'thought_chain_block':
             aiMessage = {
               ...baseMessage,

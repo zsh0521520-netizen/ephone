@@ -14,7 +14,8 @@
            }
 
            .home-screen-page {
-               width: 33.333%;
+               flex: 0 0 25%;
+               min-width: 0;
                height: 100%;
                padding: 20px;
                padding-top: calc(20px + env(safe-area-inset-top));
@@ -23,6 +24,37 @@
                display: flex;
                flex-direction: column;
                align-items: center;
+           }
+
+           /* 内置图标按 EPhone 的明暗设置配色。 */
+           #page-4-app-grid .home-theme-icon {
+               color-scheme: light;
+           }
+
+           #phone-screen.dark-mode #page-4-app-grid .home-theme-icon {
+               color-scheme: dark;
+           }
+
+           .service-center-placeholder .icon-bg-desktop {
+               display: flex;
+               flex-direction: column;
+               justify-content: center;
+               align-items: center;
+               gap: 4px;
+               background-color: #334155;
+           }
+
+           #phone-screen:not(.dark-mode) #page-4-app-grid .service-center-placeholder .icon-bg-desktop {
+               background-color: #fff;
+           }
+
+           .service-center-placeholder .icon-bg-desktop span {
+               box-sizing: border-box;
+               width: 29px;
+               height: 11px;
+               border: 2px solid #fff;
+               border-radius: 4px;
+               background: radial-gradient(circle at 5px center, #9de3dd 1.5px, transparent 2px);
            }
 
            #home-screen-pagination {

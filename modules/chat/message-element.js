@@ -1,3 +1,116 @@
+  async function confirmPendingGroupReply(msg, chat) {
+    const pending = msg.pendingGroupReply;
+    const speaker = await window.CharacterIdentity.chooseGroupReplySpeaker(chat, pending.name);
+    if (!speaker || state.chats[chat.id] !== chat) return;
+    if (window.GenerationAdjustments?.isBusy(chat.id)) {
+      showToast('请等本轮回复结束后再确认。');
+      return;
+    }
+
+    const index = chat.history.indexOf(msg);
+    const member = window.CharacterIdentity.resolve(speaker.id, null, chat.members || []);
+    if (index === -1 || !member) return;
+
+    const retryMessage = chat.history.findLast(item =>
+      item.pendingGroupReply?.canRetry && item.pendingGroupReply.round === pending.round
+    );
+    const resolved = {
+      role: 'assistant',
+      type: 'text',
+      senderName: member.originalName || member.name,
+      senderId: member.id,
+      timestamp: msg.timestamp,
+      content: pending.text,
+      recoveredGroupText: true,
+      ...(pending.taskId ? { groupReplyTaskId: pending.taskId } : {})
+    };
+    chat.history[index] = resolved;
+    if (retryMessage) retryMessage.pendingGroupReply.canRetry = false;
+    try {
+      await db.chats.put(chat);
+    } catch (error) {
+      const resolvedIndex = chat.history.indexOf(resolved);
+      if (resolvedIndex !== -1) chat.history[resolvedIndex] = msg;
+      if (retryMessage) retryMessage.pendingGroupReply.canRetry = true;
+      console.warn('保存群聊发言失败:', error);
+      showToast('这段发言暂时无法保存，请重试。', 'error');
+      return;
+    }
+
+    if (pending.taskId && window.ReplyTaskStore) {
+      try {
+        const task = await window.ReplyTaskStore.get(pending.taskId);
+        if (task?.chatId === chat.id && !task.dismissedAt) {
+          const messageCount = chat.history.filter(item => item.groupReplyTaskId === task.id).length;
+          await window.ReplyTaskStore.complete(task.id, { messageCount });
+        }
+      } catch (error) {
+        console.warn('更新群聊回复状态失败:', error);
+      }
+    }
+    if (state.activeChatId === chat.id && document.getElementById('chat-interface-screen')?.classList.contains('active')) {
+      await renderChatInterface(chat.id, { preserveScroll: true });
+    }
+  }
+
+  function createPendingGroupReplyElement(msg, chat) {
+    const pending = msg.pendingGroupReply;
+    const wrapper = document.createElement('div');
+    wrapper.className = 'message-wrapper system-pat';
+    wrapper.dataset.timestamp = msg.timestamp;
+    const card = document.createElement('div');
+    card.className = 'message-bubble system-bubble pending-group-reply';
+    card.dataset.timestamp = msg.timestamp;
+    const title = document.createElement('strong');
+    title.textContent = '待确认发言';
+    const preview = document.createElement('div');
+    preview.className = 'pending-group-reply-text';
+    preview.textContent = pending.name ? `${pending.name}：${pending.text}` : pending.text;
+    const actions = document.createElement('div');
+    actions.className = 'pending-group-reply-actions';
+    const canInteract = () => state.activeChatId === chat.id && state.chats[chat.id] === chat && chat.history.includes(msg);
+    const isLatest = () => chat.history.findLast(item => !item.isHidden) === msg;
+    function addAction(label, action) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.onclick = async event => {
+        event.stopPropagation();
+        if (isSelectionMode || !canInteract()) return;
+        if (window.GenerationAdjustments?.isBusy(chat.id)) {
+          showToast('请等本轮回复结束后再操作。');
+          return;
+        }
+        for (const control of actions.children) control.disabled = true;
+        try {
+          await action(button);
+        } catch (error) {
+          console.warn('处理群聊待确认发言失败:', error);
+          showToast('暂时无法处理这段发言，请重试。', 'error');
+        } finally {
+          for (const control of actions.children) control.disabled = false;
+        }
+      };
+      actions.appendChild(button);
+    }
+    addAction('选择发言者', () => confirmPendingGroupReply(msg, chat));
+    if (pending.canRetry && isLatest()) {
+      addAction('重新生成', async button => {
+        if (pending.canRetry && isLatest()) await triggerAiResponse({ chatId: chat.id, manual: true,
+          apiAction: '重新生成待确认的群聊发言', apiTrigger: '点待确认发言上的重新生成', apiMessage: msg,
+          apiRelatedTo: pending.taskId ? `原回复任务 ${pending.taskId}` : undefined });
+        if (!pending.canRetry || !isLatest()) button.remove();
+      });
+    }
+    card.append(title, preview, actions);
+    wrapper.appendChild(card);
+    addLongPressListener(wrapper, () => showMessageActions(msg.timestamp));
+    wrapper.addEventListener('click', () => {
+      if (isSelectionMode) toggleMessageSelection(msg.timestamp);
+    });
+    return wrapper;
+  }
+
   async function createMessageElement(msg, chat) {
 
     // 【主屏幕QQ undefined过滤】如果是AI消息且内容为空或undefined，直接返回null不显示
@@ -6,7 +119,7 @@
       msg.type !== 'red_packet' && msg.type !== 'transfer' && msg.type !== 'poll' && msg.type !== 'gift' &&
       msg.type !== 'kinship_request' && msg.type !== 'synth_music' && msg.type !== 'naiimag' && msg.type !== 'realimag' && msg.type !== 'googleimag' && msg.type !== 'openaiimag' &&
       msg.type !== 'ai_image' && msg.type !== 'user_photo' && msg.type !== 'couple_invite' && msg.type !== 'couple_invite_response' &&
-      msg.type !== 'thought_chain_block' && msg.type !== 'mcp_activity') {
+      msg.type !== 'thought_chain_block' && msg.type !== 'mcp_activity' && msg.type !== 'file_message') {
       const displayContent = msg.type === 'offline_text'
         ? (msg.content || `${msg.dialogue || ''} ${msg.description || ''}`)
         : msg.content;
@@ -24,7 +137,9 @@
       const bubble = document.createElement('div');
       bubble.className = 'message-bubble recalled-message-placeholder';
       bubble.dataset.timestamp = msg.timestamp;
-      bubble.textContent = msg.content;
+      const name = msg.role === 'user' ? window.RemarkNames.participantNames(chat).user
+        : window.RemarkNames.eventName(chat, msg.senderName, msg.senderId);
+      bubble.textContent = `${name}撤回了一条消息`;
       wrapper.appendChild(bubble);
       addLongPressListener(wrapper, () => showMessageActions(msg.timestamp));
       wrapper.addEventListener('click', () => {
@@ -54,6 +169,12 @@
     if (msg.isHidden && msg.type !== 'mcp_activity' && !chat.settings.showHiddenMessages) {
       return null;
     }
+    if (msg.isHidden && msg.role === 'system') {
+      msg = { ...msg, content: window.formatLegacyTransferNotice(chat, msg.content) };
+    }
+    if (chat.isGroup && msg.type === 'pending_group_reply' && msg.pendingGroupReply) {
+      return createPendingGroupReplyElement(msg, chat);
+    }
     if (msg.type === 'narration') {
       const wrapper = document.createElement('div');
       wrapper.className = 'message-wrapper system-pat'; // 复用系统消息样式(居中灰色)
@@ -62,7 +183,10 @@
       const bubble = document.createElement('div');
       bubble.className = 'message-bubble system-bubble';
       // 可以加个图标让它和普通拍一拍区分开，也可以不加
-      bubble.innerHTML = `<span style="font-style:italic; opacity: 0.9;">${msg.content}</span>`;
+      const narration = String(window.RemarkNames.displayNarration(msg, chat, escapeHTML) ?? '');
+      const narrationHtml = chat.isGroup ? narration
+        : (window.RenderingRuleRuntime?.sanitizeNewHtml(narration) ?? escapeHTML(narration));
+      bubble.innerHTML = `<span style="font-style:italic; opacity: 0.9;">${narrationHtml}</span>`;
       bubble.dataset.timestamp = msg.timestamp;
 
       wrapper.appendChild(bubble);
@@ -83,7 +207,7 @@
       const bubble = document.createElement('div');
       bubble.className = 'message-bubble system-bubble';
       bubble.dataset.timestamp = msg.timestamp;
-      bubble.textContent = msg.content;
+      bubble.textContent = window.RemarkNames.displayNotice(msg, chat);
       wrapper.appendChild(bubble);
       addLongPressListener(wrapper, () => showMessageActions(msg.timestamp));
       wrapper.addEventListener('click', () => {
@@ -106,14 +230,13 @@
     }
     if ((chat.isGroup && !isUser) || (!isUser && msg.actorType === 'pet')) {
       const member = chat.isGroup
-        ? (chat.members.find(m => m.originalName === msg.senderName)
-          || chat.members.find(m => m.groupNickname === msg.senderName))
+        ? window.CharacterIdentity.member(chat, msg)
         : null;
       const senderNameDiv = document.createElement('div');
       senderNameDiv.className = 'sender-name';
       senderNameDiv.textContent = msg.actorType === 'pet'
         ? (msg.senderName || chat.sharedPet?.name || '小精灵')
-        : (member ? member.groupNickname : (msg.senderName || '未知成员'));
+        : (member ? window.CharacterIdentity.display(msg.senderName, member.id, chat) : (msg.senderName || '未知成员'));
       wrapper.appendChild(senderNameDiv);
     }
 
@@ -123,7 +246,7 @@
 
     const timestampEl = document.createElement('span');
     timestampEl.className = 'timestamp';
-    timestampEl.textContent = formatTimestamp(msg.timestamp, chat.id);
+    timestampEl.textContent = formatTimestamp(window.StoryTime?.message(msg) ?? msg.timestamp, chat.id);
 
     let avatarSrc, avatarFrameSrc = '';
     if (isUser) {
@@ -134,8 +257,7 @@
         avatarSrc = msg.avatarSnapshot || chat.sharedPet?.avatar || defaultAvatar;
         avatarFrameSrc = '';
       } else if (chat.isGroup) {
-        const member = chat.members.find(m => m.originalName === msg.senderName)
-                    || chat.members.find(m => m.groupNickname === msg.senderName);
+        const member = window.CharacterIdentity.member(chat, msg);
         if (member) {
           const characterProfile = state.chats[member.id];
           avatarSrc = member.avatar || (characterProfile ? characterProfile.settings.aiAvatar : defaultGroupMemberAvatar);
@@ -162,7 +284,7 @@
     let contentHtml;
     let quoteHtml = '';
     if (msg.quote) {
-      const quotedSenderDisplayName = getDisplayNameInGroup(chat, msg.quote.senderName);
+      const quotedSenderDisplayName = getDisplayNameInGroup(chat, msg.quote.senderName, msg.quote.senderId);
       const fullQuotedContent = String(msg.quote.content || '');
       quoteHtml = `
                     <div class="quoted-message" data-original-timestamp="${msg.quote.timestamp}" style="cursor: pointer;">
@@ -179,9 +301,17 @@
 
     let rawContent = msg.content;
 
-    if (msg.type === 'mcp_activity' && window.mcpManager && typeof window.mcpManager.renderMessageCard === 'function') {
+    if (msg.type === 'file_message' && window.ChatFiles) {
+      bubble.classList.add('is-card-like', 'is-file-message');
+      contentHtml = '';
+    } else if (msg.type === 'mcp_activity' && window.mcpManager && typeof window.mcpManager.renderMessageCard === 'function') {
       bubble.classList.add('is-card-like', 'is-mcp-activity');
       contentHtml = window.mcpManager.renderMessageCard(msg);
+    } else if (msg.type === 'video_message' && window.ChatVideo) {
+      bubble.classList.add('is-card-like', 'is-video-message');
+      contentHtml = window.ChatVideo.renderCard(msg);
+    } else if (msg.recoveredGroupText) {
+      contentHtml = escapeHTML(String(rawContent)).replace(/\n/g, '<br>');
     } else if (typeof rawContent === 'string' && rawContent.trim().startsWith('<') && rawContent.trim().endsWith('>')) {
       contentHtml = rawContent;
       bubble.classList.add('is-raw-html');
@@ -456,7 +586,7 @@
         } else {
           // AI的语音消息（通常使用TTS）
           const canPlayTTS = !chat.isGroup && chat.settings.enableTts !== false;
-          const voiceId = window.ttsProvider.provider(chat) === 'elevenlabs'
+          const voiceId = window.ttsProvider.provider(chat) !== 'minimax'
             ? window.ttsProvider.voiceId(chat) : chat.settings.minimaxVoiceId || 'female-shaonv-jingpin';
           const voiceIdAttribute = canPlayTTS ? `data-tts-provider="${window.ttsProvider.provider(chat)}" data-voice-id="${String(voiceId).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char])}"` : '';
           
@@ -480,41 +610,40 @@
         bubble.classList.add('is-transfer', 'is-card-like');
         let titleText, noteText;
         const myNickname = chat.isGroup ? (chat.settings.myNickname || '我') : '我';
-        const senderDisplayName = getDisplayNameInGroup(chat, msg.senderName);
-        const receiverDisplayName = getDisplayNameInGroup(chat, msg.receiverName || chat.name);
+        const { sender, recipient } = window.getChatTransferParties(chat, msg);
         if (isUser) {
           if (msg.isRefund) {
-            titleText = `退款给 ${receiverDisplayName}`;
-            noteText = '已拒收对方转账';
+            titleText = recipient ? `退款给 ${recipient}` : '退款';
+            noteText = window.formatTransferResult(sender, recipient, 'refunded');
           } else if (msg.isReceived) {
             titleText = `已收款`;
-            noteText = '已存入余额';
+            noteText = window.formatTransferResult(sender, recipient, 'accepted');
           } else {
-            titleText = `转账给 ${receiverDisplayName}`;
-            if (msg.status === 'accepted') noteText = '对方已收款';
-            else if (msg.status === 'declined') noteText = '对方已拒收';
-            else noteText = msg.note || '等待对方处理...';
+            titleText = recipient ? `转账给 ${recipient}` : '转账';
+            if (msg.status === 'accepted' || msg.status === 'declined') {
+              noteText = window.formatTransferResult(recipient === '群聊' ? '' : recipient, sender, msg.status);
+            }
+            else noteText = msg.note || '待处理';
           }
         } else {
           if (msg.isReceived) {
             titleText = `已收款`;
-            noteText = '已存入金库'; // 或者 '已存入余额'
+            noteText = window.formatTransferResult(sender, recipient, 'accepted');
           }
           // ★★★ 新增结束 ★★★
           else if (msg.isRefund) {
-            titleText = `退款来自 ${senderDisplayName}`;
-            noteText = '转账已被拒收';
+            titleText = sender ? `退款来自 ${sender}` : '退款';
+            noteText = window.formatTransferResult(sender, recipient, 'refunded');
           } else if (msg.receiverName === myNickname) {
-            titleText = `转账给 ${myNickname}`;
-            if (msg.status === 'accepted') noteText = '你已收款';
-            else if (msg.status === 'declined') noteText = '你已拒收';
+            titleText = recipient ? `转账给 ${recipient}` : '转账';
+            if (msg.status === 'accepted' || msg.status === 'declined') noteText = window.formatTransferResult(recipient, sender, msg.status);
             else {
               bubble.style.cursor = 'pointer';
               bubble.dataset.status = 'pending';
               noteText = msg.note || '点击处理';
             }
           } else {
-            titleText = `转账: ${senderDisplayName} → ${receiverDisplayName}`;
+            titleText = sender && recipient ? `转账：${sender} → ${recipient}` : '转账';
             noteText = msg.note || '群聊内转账';
           }
         }
@@ -529,17 +658,18 @@
         }
         // 用户发送的转账始终显示人民币
 
-        contentHtml = `<div class="transfer-card"><div class="transfer-title">${heartIcon} ${titleText}</div><div class="transfer-amount">${currencySymbol} ${Number(msg.amount).toFixed(2)}</div><div class="transfer-note">${noteText}</div></div>`;
+        contentHtml = `<div class="transfer-card"><div class="transfer-title">${heartIcon} ${escapeHTML(titleText)}</div><div class="transfer-amount">${currencySymbol} ${Number(msg.amount).toFixed(2)}</div><div class="transfer-note">${escapeHTML(noteText)}</div></div>`;
       } else if (msg.type === 'waimai_request') {
         bubble.classList.add('is-waimai-request', 'is-card-like');
         if (msg.status === 'paid' || msg.status === 'rejected') bubble.classList.add(`status-${msg.status}`);
-        const senderDisplayName = getDisplayNameInGroup(chat, msg.senderName);
-        const requestTitle = `来自 ${senderDisplayName} 的代付请求`;
+        const sender = isUser ? window.RemarkNames.participantNames(chat).user
+          : window.RemarkNames.eventName(chat, msg.senderName, msg.senderId);
+        const requestTitle = sender ? `${sender}的代付请求` : '代付请求';
         let actionButtonsHtml = '';
         if (msg.status === 'pending' && !isUser) {
           actionButtonsHtml = `<div class="waimai-user-actions"><button class="waimai-decline-btn" data-choice="rejected">残忍拒绝</button><button class="waimai-pay-btn" data-choice="paid">为Ta买单</button></div>`;
         }
-        contentHtml = `<div class="waimai-card"><div class="waimai-header"><img src="https://files.catbox.moe/mq179k.png" class="icon" alt="Meituan Icon"><div class="title-group"><span class="brand">美团外卖</span><span class="separator">|</span><span>外卖美食</span></div></div><div class="waimai-catchphrase">Hi，你和我的距离只差一顿外卖～</div><div class="waimai-main"><div class="request-title">${requestTitle}</div><div class="payment-box"><div class="payment-label">需付款</div><div class="amount">¥${Number(msg.amount).toFixed(2)}</div><div class="countdown-label">剩余支付时间<div class="countdown-timer" id="waimai-timer-${msg.timestamp}"></div></div></div><button class="waimai-details-btn">查看详情</button></div>${actionButtonsHtml}</div>`;
+        contentHtml = `<div class="waimai-card"><div class="waimai-header"><img src="https://files.catbox.moe/mq179k.png" class="icon" alt="Meituan Icon"><div class="title-group"><span class="brand">美团外卖</span><span class="separator">|</span><span>外卖美食</span></div></div><div class="waimai-catchphrase">Hi，你和我的距离只差一顿外卖～</div><div class="waimai-main"><div class="request-title">${escapeHTML(requestTitle)}</div><div class="payment-box"><div class="payment-label">需付款</div><div class="amount">¥${Number(msg.amount).toFixed(2)}</div><div class="countdown-label">剩余支付时间<div class="countdown-timer" id="waimai-timer-${msg.timestamp}"></div></div></div><button class="waimai-details-btn">查看详情</button></div>${actionButtonsHtml}</div>`;
         setTimeout(() => {
           if (msg.status === 'pending') {
             const timerElement = document.getElementById(`waimai-timer-${msg.timestamp}`);
@@ -552,13 +682,11 @@
         }, 0);
       } else if (msg.type === 'waimai_order') {
         bubble.classList.add('is-waimai-request', 'is-card-like');
-        const senderDisplayName = getDisplayNameInGroup(chat, msg.senderName);
-
-        let recipientDisplayName = '你';
-        if (chat.isGroup) {
-
-          recipientDisplayName = getDisplayNameInGroup(chat, msg.recipientName);
-        }
+        const { user, character } = window.RemarkNames.participantNames(chat);
+        const sender = isUser ? user : window.RemarkNames.eventName(chat, msg.senderName, msg.senderId);
+        const recipient = chat.isGroup ? window.RemarkNames.eventName(chat, msg.recipientName, msg.recipientId)
+          : (isUser ? character : user);
+        const orderTitle = `${sender}${recipient ? `为${recipient}` : ''}已下单`;
 
         contentHtml = `
         <div class="waimai-card">
@@ -567,7 +695,7 @@
                 <div class="title-group"><span class="brand">美团外卖</span><span class="separator">|</span><span>外卖美食</span></div>
             </div>
             <div class="waimai-main">
-                <div class="request-title" style="margin-bottom: 12px;">${senderDisplayName} 已为${recipientDisplayName}下单，请慢用～</div>
+                <div class="request-title" style="margin-bottom: 12px;">${escapeHTML(orderTitle)}</div>
                 <div class="payment-box">
                     <div class="payment-label" style="font-size: 18px; font-weight: 600;">${msg.productInfo}</div>
                     <div class="amount" style="margin-top: 8px;">¥${Number(msg.amount).toFixed(2)}</div>
@@ -665,12 +793,16 @@
         contentHtml = `<div class="gift-card"><div class="gift-header"><svg class="gift-header-icon" viewBox="0 0 24 24" fill="currentColor"><path d="M20 6h-2.18a4 4 0 0 0-7.64 0H8a4 4 0 0 0-4 4v2h20V10a4 4 0 0 0-4-4zM8 4a2 2 0 1 1-2 2a2 2 0 0 1 2-2zm12 0a2 2 0 1 1-2 2a2 2 0 0 1 2-2zM4 14v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6H4z"></path></svg><span class="gift-header-text">${headerText}</span></div><div class="gift-items-preview">${previewHtml}</div><div class="gift-footer">共${msg.items.length}件商品${moreItemsText}，点击查看</div></div>`;
       } else if (msg.type === 'kinship_request') {
         bubble.classList.add('is-kinship-request', 'is-card-like');
+        const { user, character } = window.RemarkNames.participantNames(chat);
+        const provider = isUser ? user : character;
+        const holder = isUser ? character : user;
+        const subtitle = provider && holder ? `${provider}为${holder}开通亲属卡` : '亲属卡消费额度';
 
         let statusText = '';
         let statusKey = '';
 
         if (msg.status === 'pending') {
-          statusText = '等待对方确认...';
+          statusText = holder ? `等待${holder}确认` : '待确认';
           statusKey = 'pending';
         } else if (msg.status === 'accepted') {
           statusText = '已开通';
@@ -684,14 +816,14 @@
             <div class="kinship-invite-card">
                 <div class="kinship-invite-header">
                     <div class="kinship-title">亲属卡邀请</div>
-                    <div class="kinship-subtitle">对方消费 我买单</div>
+                    <div class="kinship-subtitle">${escapeHTML(subtitle)}</div>
                 </div>
                 <div class="kinship-invite-body">
                     <div class="kinship-limit-label">每月消费额度</div>
                     <div class="kinship-limit-amount">¥${msg.limit}</div>
                 </div>
                 <div class="kinship-status" data-status="${statusKey}">
-                    ${statusText}
+                    ${escapeHTML(statusText)}
                 </div>
             </div>
         `;
@@ -721,6 +853,11 @@
       } else if (msg.type === 'couple_invite' || msg.type === 'couple_invite_response') {
         bubble.classList.add('is-couple-invite', 'is-card-like');
         const isResponse = msg.type === 'couple_invite_response';
+        const { user, character } = window.RemarkNames.participantNames(chat);
+        const sender = isUser ? user : character;
+        const recipient = isUser ? character : user;
+        const invitation = `${sender}${recipient ? `向${recipient}` : ''}发送了情侣空间邀请`;
+        const decision = `${sender}${msg.decision === 'accept' ? '接受' : '拒绝'}了${recipient ? `${recipient}的` : ''}情侣空间邀请`;
         let statusText = '';
         let statusKey = '';
         if (isResponse) {
@@ -733,7 +870,7 @@
           }
         } else {
           if (msg.status === 'pending') {
-            statusText = '等待对方确认...';
+            statusText = recipient ? `等待${recipient}确认` : '待确认';
             statusKey = 'pending';
           } else if (msg.status === 'accepted') {
             statusText = '已开启情侣空间';
@@ -753,10 +890,10 @@
               <div class="couple-invite-title">情侣空间邀请</div>
             </div>
             <div class="couple-invite-body">
-              <div class="couple-invite-desc">${isResponse ? (msg.decision === 'accept' ? '已同意开启情侣空间' : '已拒绝情侣空间邀请') : '邀请你一起开启情侣空间'}</div>
+              <div class="couple-invite-desc">${escapeHTML(isResponse ? decision : invitation)}</div>
             </div>
             <div class="couple-invite-status" data-status="${statusKey}">
-              ${statusText}
+              ${escapeHTML(statusText)}
             </div>
             ${tapHint}
           </div>
@@ -765,7 +902,6 @@
     } else if (msg.type === 'synth_music') {
       bubble.classList.add('is-card-like', 'is-music-synth');
 
-      const notesJson = JSON.stringify(msg.notes).replace(/"/g, '"');
       // 获取乐器类型，默认为 piano
       const instrumentType = msg.instrument || 'piano';
 
@@ -778,7 +914,7 @@
                     ${msg.reason} (${instrumentType})
                 </div>
             </div>
-            <button class="synth-play-btn" onclick="playSynthScore(this, '${notesJson}', '${instrumentType}')">
+            <button class="synth-play-btn">
                 ▶
             </button>
         </div>
@@ -890,6 +1026,15 @@
                     ${contentHtml}
                 </div>
             `;
+    if (msg.type === 'video_message' && window.ChatVideo) window.ChatVideo.bindCard(bubble, chat, msg);
+    if (msg.type === 'file_message') window.ChatFiles?.card(bubble, msg);
+    if (msg.type === 'synth_music') {
+      const playButton = bubble.querySelector('.synth-play-btn');
+      if (playButton) {
+        playButton.addEventListener('click', () =>
+          window.playSynthScore(playButton, msg.notes, msg.instrument || 'piano'));
+      }
+    }
     if ((msg.type === 'naiimag' || msg.type === 'googleimag' || msg.type === 'openaiimag') && msg.imageUrl && msg.imageUrl.startsWith('data:image')) {
       if (state.apiConfig.imgbbEnable && state.apiConfig.imgbbApiKey) {
 

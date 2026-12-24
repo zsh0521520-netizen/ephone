@@ -36,7 +36,7 @@
     switchToCharScreen('char-browser-article-screen');
     const newBackBtn = backBtn.cloneNode(true);
     backBtn.parentNode.replaceChild(newBackBtn, backBtn);
-    newBackBtn.onclick = () => { if (isFromChat) { showScreen('chat-interface-screen'); } else { switchToCharScreen('char-reddit-screen'); } };
+    newBackBtn.onclick = () => { if (isFromChat) { showScreen('chat-interface-screen'); if (state.activeChatId) renderChatInterface(state.activeChatId); } else { switchToCharScreen('char-reddit-screen'); } };
     headerActions.innerHTML = '';
     const forwardBtn = document.createElement('span');
     forwardBtn.className = 'action-btn';
@@ -183,7 +183,7 @@
     const { proxyUrl, apiKey, model } = state.apiConfig;
     if (!proxyUrl || !apiKey || !model) { alert('请先在API设置中配置好API信息。'); return; }
     const userDisplayNameForAI = (state.qzoneSettings.nickname === '{{user}}' || !state.qzoneSettings.nickname) ? '用户' : state.qzoneSettings.nickname;
-    const maxMemory = chat.settings.maxMemory || 10;
+    const maxMemory = window.ShortTermMemory?.effectiveLimit(chat) ?? (parseInt(chat.settings.maxMemory) || 10);
     const recentHistory_RAW = chat.history.slice(-maxMemory);
     const filteredHistory = await filterHistoryWithDoNotSendRules(recentHistory_RAW, activeCharacterId);
     const recentHistoryWithUser = filteredHistory.map(msg => `${msg.role === 'user' ? userDisplayNameForAI : chat.name}: ${String(msg.content).substring(0, 30)}...`).join('\n');
@@ -213,14 +213,16 @@ ${recentHistoryWithUser}
       const messagesForApi = [{ role: 'user', content: "请生成Reddit关键词列表。" }];
       let isGemini = proxyUrl.includes('generativelanguage');
       let geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messagesForApi);
-      let reqBody = { model: model, messages: [{ role: 'system', content: systemPrompt }, ...messagesForApi], temperature: state.globalSettings.apiTemperature || 1.0 };
+      let reqBody = { model: model, messages: [{ role: 'system', content: systemPrompt }, ...messagesForApi], temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 1.0 };
       if (state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined) reqBody.top_p = state.globalSettings.apiTopP;
       if (state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens > 0) reqBody.max_tokens = state.globalSettings.apiMaxTokens;
       if (state.globalSettings.apiPresencePenaltyEnabled && state.globalSettings.apiPresencePenalty !== undefined) reqBody.presence_penalty = state.globalSettings.apiPresencePenalty;
       if (state.globalSettings.apiFrequencyPenaltyEnabled && state.globalSettings.apiFrequencyPenalty !== undefined) reqBody.frequency_penalty = state.globalSettings.apiFrequencyPenalty;
+      const apiTrace = globalThis.ApiCallInspector?.step(null, "生成角色的浏览主题", { path: "查手机 → Reddit", chat });
       const response = isGemini ?
-        await fetch(geminiConfig.url, geminiConfig.data) :
+        await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
         await fetch(`${proxyUrl}/v1/chat/completions`, {
+          apiTrace,
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
           body: JSON.stringify(reqBody)

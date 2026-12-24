@@ -58,7 +58,7 @@ async function handleCoupleSpaceMoodHeartRequest(data) {
   const chat = state.chats[data.charId];
   if (!chat) return;
   try {
-    const ctx = buildDiaryAiContext(chat);
+    const ctx = await buildDiaryAiContext(chat);
     const { proxyUrl, apiKey, model } = getCoupleSpaceApiConfig();
     if (!proxyUrl || !model) return;
     const prompt = `你是"${ctx.charName}"。你的伴侣"${ctx.myNickname}"记录了一条心情"${data.moodType}: ${data.moodContent || ''}"并点了爱心。
@@ -66,14 +66,16 @@ async function handleCoupleSpaceMoodHeartRequest(data) {
 请只回答 "yes" 或 "no"，不要其他内容。`;
     const isGemini = proxyUrl === GEMINI_API_URL;
     let response;
+    const apiTrace = globalThis.ApiCallInspector?.step(null, "生成点赞留言", { path: "情侣空间 → 心情", chat, trigger: data?.isAuto ? '自动任务' : undefined, target: { id: data?.moodId, type: "心情记录" } });
     if (isGemini) {
       const geminiConfig = toGeminiRequestData(model, apiKey, prompt, [{ role: 'user', content: '你要点爱心吗？' }]);
-      response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, geminiConfig.data);
+      response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, { ...geminiConfig.data, apiTrace });
     } else {
       response = await fetchCoupleSpaceWithTimeout(`${proxyUrl}/v1/chat/completions`, {
+        apiTrace,
         method: 'POST',
         headers: getCoupleSpaceRequestHeaders(apiKey),
-        body: JSON.stringify({ model, messages: [{ role: 'system', content: prompt }, { role: 'user', content: '你要点爱心吗？' }], temperature: 0.7 })
+        body: JSON.stringify({ model, messages: [{ role: 'system', content: prompt }, { role: 'user', content: '你要点爱心吗？' }], temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.7 })
       });
     }
     if (!response.ok) return;
@@ -92,7 +94,7 @@ async function handleCoupleSpaceMoodHeartRequest(data) {
 async function generateCoupleSpaceMoodAi(chat, data) {
   const { proxyUrl, apiKey, model } = getCoupleSpaceApiConfig();
   if (!proxyUrl || !model) throw new Error('API未配置');
-  const ctx = buildDiaryAiContext(chat);
+  const ctx = await buildDiaryAiContext(chat);
   const moodSettings = data.moodSettings || {};
   const maxCharVisible = moodSettings.visibleCharMoods ?? 10;
   const maxUserVisible = moodSettings.visibleUserMoods ?? 10;
@@ -178,14 +180,16 @@ moodType 可选值: happy(开心) sweet(甜蜜) calm(平静) miss(想你) excite
   const messages = [{ role: 'user', content: '请记录一条心情。' }];
   const isGemini = proxyUrl === GEMINI_API_URL;
   let response;
+  const apiTrace = globalThis.ApiCallInspector?.step(null, "写心情", { path: "情侣空间 → 心情", chat, trigger: data?.isAuto ? '自动任务' : undefined, target: { id: data?.moodId, type: "心情记录" } });
   if (isGemini) {
     const geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messages);
-    response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, geminiConfig.data);
+    response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, { ...geminiConfig.data, apiTrace });
   } else {
     response = await fetchCoupleSpaceWithTimeout(`${proxyUrl}/v1/chat/completions`, {
+      apiTrace,
       method: 'POST',
       headers: getCoupleSpaceRequestHeaders(apiKey),
-      body: JSON.stringify({ model, messages: [{ role: 'system', content: systemPrompt }, ...messages], temperature: state.globalSettings.apiTemperature || 0.8, top_p: state.globalSettings.apiTopP !== undefined ? state.globalSettings.apiTopP : 1.0, presence_penalty: state.globalSettings.apiPresencePenalty !== undefined ? state.globalSettings.apiPresencePenalty : 0.0, frequency_penalty: state.globalSettings.apiFrequencyPenalty !== undefined ? state.globalSettings.apiFrequencyPenalty : 0.0 })
+      body: JSON.stringify({ model, messages: [{ role: 'system', content: systemPrompt }, ...messages], temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.8, top_p: state.globalSettings.apiTopP !== undefined ? state.globalSettings.apiTopP : 1.0, presence_penalty: state.globalSettings.apiPresencePenalty !== undefined ? state.globalSettings.apiPresencePenalty : 0.0, frequency_penalty: state.globalSettings.apiFrequencyPenalty !== undefined ? state.globalSettings.apiFrequencyPenalty : 0.0 })
     });
   }
   if (!response.ok) throw new Error('API请求失败: ' + response.status);
@@ -197,7 +201,7 @@ moodType 可选值: happy(开心) sweet(甜蜜) calm(平静) miss(想你) excite
 async function generateCoupleSpaceMoodComment(chat, data) {
   const { proxyUrl, apiKey, model } = getCoupleSpaceApiConfig();
   if (!proxyUrl || !model) throw new Error('API未配置');
-  const ctx = buildDiaryAiContext(chat);
+  const ctx = await buildDiaryAiContext(chat);
   const systemPrompt = `# 你的任务
 你是"${ctx.charName}"。"${ctx.myNickname}"在情侣空间记录了一条心情，请你评论。
 
@@ -226,14 +230,16 @@ ${ctx.currentTime}
   const messages = [{ role: 'user', content: '请评论这条心情。' }];
   const isGemini = proxyUrl === GEMINI_API_URL;
   let response;
+  const apiTrace = globalThis.ApiCallInspector?.step(null, "评论心情", { path: "情侣空间 → 心情", chat, trigger: data?.isAuto ? '自动任务' : undefined, target: { id: data?.moodId, type: "心情记录" } });
   if (isGemini) {
     const geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messages);
-    response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, geminiConfig.data);
+    response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, { ...geminiConfig.data, apiTrace });
   } else {
     response = await fetchCoupleSpaceWithTimeout(`${proxyUrl}/v1/chat/completions`, {
+      apiTrace,
       method: 'POST',
       headers: getCoupleSpaceRequestHeaders(apiKey),
-      body: JSON.stringify({ model, messages: [{ role: 'system', content: systemPrompt }, ...messages], temperature: state.globalSettings.apiTemperature || 0.8, top_p: state.globalSettings.apiTopP !== undefined ? state.globalSettings.apiTopP : 1.0, presence_penalty: state.globalSettings.apiPresencePenalty !== undefined ? state.globalSettings.apiPresencePenalty : 0.0, frequency_penalty: state.globalSettings.apiFrequencyPenalty !== undefined ? state.globalSettings.apiFrequencyPenalty : 0.0 })
+      body: JSON.stringify({ model, messages: [{ role: 'system', content: systemPrompt }, ...messages], temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.8, top_p: state.globalSettings.apiTopP !== undefined ? state.globalSettings.apiTopP : 1.0, presence_penalty: state.globalSettings.apiPresencePenalty !== undefined ? state.globalSettings.apiPresencePenalty : 0.0, frequency_penalty: state.globalSettings.apiFrequencyPenalty !== undefined ? state.globalSettings.apiFrequencyPenalty : 0.0 })
     });
   }
   if (!response.ok) throw new Error('API请求失败: ' + response.status);
@@ -290,7 +296,7 @@ async function triggerAutoMoodPost(charId, isTimer = false) {
       moodType: result.moodType,
       content: result.content,
       author: 'char',
-      createdAt: Date.now(),
+      createdAt: +(window.StoryTime?.now(charId) || new Date()), realDates:{ createdAt:Date.now() },
       hearts: { char: true },
       comments: []
     };

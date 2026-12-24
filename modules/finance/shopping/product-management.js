@@ -6,22 +6,14 @@
     const priceInput = document.getElementById('product-price-input');
     const descInput = document.getElementById('product-description-input');
     const imagePreview = document.getElementById('product-image-preview');
-    const categorySelect = document.getElementById('product-category-select');
     const variationsContainer = document.getElementById('product-variations-container');
 
+    variationsContainer.replaceChildren();
+    document.getElementById('product-image-input').value = '';
+    setShoppingFieldError(nameInput, '');
+    setShoppingFieldError(priceInput, '');
 
-    variationsContainer.innerHTML = '';
-
-
-    categorySelect.innerHTML = '<option value="">-- 未分类 --</option>';
-    const categories = await db.shoppingCategories.toArray();
-    categories.forEach(cat => {
-      const option = document.createElement('option');
-      option.value = cat.id;
-      option.textContent = cat.name;
-      categorySelect.appendChild(option);
-    });
-
+    let categoryId = '';
     if (productId) {
       title.textContent = '编辑商品';
       const product = await db.shoppingProducts.get(productId);
@@ -29,7 +21,7 @@
       priceInput.value = product.price;
       descInput.value = product.description || '';
       imagePreview.src = product.imageUrl;
-      categorySelect.value = product.categoryId || '';
+      categoryId = product.categoryId || '';
 
 
       if (product.variations && product.variations.length > 0) {
@@ -42,23 +34,49 @@
       priceInput.value = '';
       descInput.value = '';
       imagePreview.src = 'https://s3plus.meituan.net/opapisdk/op_ticket_885190757_1756206115802_qdqqd_0c99bh.jpeg';
-      categorySelect.value = '';
     }
+    await refreshProductCategoryOptions(categoryId);
     modal.classList.add('visible');
+    modal.querySelector('.modal-body').scrollTop = 0;
+    title.focus({ preventScroll: true });
   }
+
+  async function refreshProductCategoryOptions(selectedValue) {
+    const categorySelect = document.getElementById('product-category-select');
+    const categories = await db.shoppingCategories.toArray();
+    categorySelect.replaceChildren(
+      new Option('未分类', ''),
+      ...categories.map(category => new Option(category.name, category.id))
+    );
+    categorySelect.value = selectedValue;
+    if (categorySelect.selectedIndex < 0) categorySelect.value = '';
+  }
+
+  function setShoppingFieldError(input, message) {
+    document.getElementById(input.getAttribute('aria-describedby')).textContent = message;
+    if (message) {
+      input.setAttribute('aria-invalid', 'true');
+      input.focus();
+    } else {
+      input.removeAttribute('aria-invalid');
+    }
+  }
+
   async function saveProduct() {
-    const name = document.getElementById('product-name-input').value.trim();
-    const price = parseFloat(document.getElementById('product-price-input').value);
+    const nameInput = document.getElementById('product-name-input');
+    const priceInput = document.getElementById('product-price-input');
+    const name = nameInput.value.trim();
+    const price = priceInput.valueAsNumber;
     const description = document.getElementById('product-description-input').value.trim();
     const imageUrl = document.getElementById('product-image-preview').src;
     const categoryId = parseInt(document.getElementById('product-category-select').value) || null;
 
     if (!name) {
-      alert('商品名称不能为空！');
+      setShoppingFieldError(nameInput, '请输入商品名称。');
       return;
     }
-    if (isNaN(price) || price < 0) {
-      alert('请输入有效的默认价格！');
+    if (!Number.isFinite(price) || price < 0) {
+      setShoppingFieldError(priceInput, '请输入大于或等于 0 的价格。');
       return;
     }
 
@@ -99,25 +117,40 @@
 
   async function openProductCategoryManager() {
     await renderProductCategoriesInManager();
-    document.getElementById('product-category-manager-modal').classList.add('visible');
+    const modal = document.getElementById('product-category-manager-modal');
+    setShoppingFieldError(document.getElementById('new-product-category-name-input'), '');
+    document.getElementById('product-editor-modal').inert = true;
+    modal.classList.add('visible');
+    modal.querySelector('.modal-body').scrollTop = 0;
+    document.getElementById('product-category-manager-title').focus({ preventScroll: true });
   }
 
+  async function closeProductCategoryManager() {
+    await refreshProductCategoryOptions(document.getElementById('product-category-select').value);
+    document.getElementById('product-category-manager-modal').classList.remove('visible');
+    document.getElementById('product-editor-modal').inert = false;
+    document.getElementById('manage-product-categories-btn').focus({ preventScroll: true });
+  }
 
   async function renderProductCategoriesInManager() {
     const listEl = document.getElementById('existing-product-categories-list');
     const categories = await db.shoppingCategories.toArray();
     listEl.innerHTML = '';
     if (categories.length === 0) {
-      listEl.innerHTML = '<p style="text-align: center; color: var(--text-secondary);">还没有任何分类</p>';
+      listEl.innerHTML = '<p class="shopping-form-hint">还没有任何分类</p>';
       return;
     }
     categories.forEach(cat => {
       const item = document.createElement('div');
-      item.className = 'existing-group-item';
+      item.className = 'shopping-category-item';
       item.innerHTML = `
-            <span class="group-name">${cat.name}</span>
-            <span class="delete-group-btn" data-id="${cat.id}">×</span>
+            <span></span>
+            <button type="button" class="shopping-form-button shopping-form-danger delete-product-category-btn">删除</button>
         `;
+      item.querySelector('span').textContent = cat.name;
+      const deleteButton = item.querySelector('button');
+      deleteButton.dataset.id = cat.id;
+      deleteButton.setAttribute('aria-label', `删除分类：${cat.name}`);
       listEl.appendChild(item);
     });
   }
@@ -126,9 +159,9 @@
   async function addNewProductCategory() {
     const input = document.getElementById('new-product-category-name-input');
     const name = input.value.trim();
-    if (!name) return alert('分类名不能为空！');
+    if (!name) return setShoppingFieldError(input, '请输入分类名称。');
     const existing = await db.shoppingCategories.where('name').equals(name).first();
-    if (existing) return alert(`分类 "${name}" 已经存在了！`);
+    if (existing) return setShoppingFieldError(input, '这个分类已存在。');
 
     await db.shoppingCategories.add({
       name
@@ -155,30 +188,40 @@
   function addProductVariationInput(variation = {}) {
     const container = document.getElementById('product-variations-container');
     const block = document.createElement('div');
-    block.className = 'message-editor-block variation-block'; // 复用样式
+    block.className = 'shopping-variation variation-block';
     block.innerHTML = `
-        <button class="delete-block-btn" title="删除此款式">×</button>
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-            <div class="form-group">
-                <label style="font-size: 0.8em;">款式名称</label>
-                <input type="text" class="variation-name-input" placeholder="例如: 红色" value="${variation.name || ''}">
-            </div>
-            <div class="form-group">
-                <label style="font-size: 0.8em;">价格 (元)</label>
-                <input type="number" class="variation-price-input" min="0" step="0.01" value="${variation.price || ''}">
-            </div>
+        <div class="shopping-variation-heading">
+            <span class="shopping-form-label">款式</span>
+            <button type="button" class="shopping-form-button shopping-form-danger delete-block-btn" aria-label="删除此款式">删除</button>
+        </div>
+        <div class="shopping-variation-fields">
+            <label class="form-group">
+                <span class="shopping-form-label">款式名称</span>
+                <input type="text" class="variation-name-input" placeholder="例如红色">
+            </label>
+            <label class="form-group">
+                <span class="shopping-form-label">价格（元）</span>
+                <input type="number" class="variation-price-input" inputmode="decimal" min="0" step="0.01">
+            </label>
         </div>
         <div class="form-group">
-            <label style="font-size: 0.8em;">款式图片 (可选)</label>
-            <div class="avatar-upload">
-                <img class="variation-image-preview" src="${variation.imageUrl || 'https://i.postimg.cc/PqYp5T5M/image.png'}">
-                <button type="button" class="form-button-secondary upload-variation-image-btn" style="margin: 0; padding: 8px 12px;">上传</button>
+            <span class="shopping-form-label">款式图片（可选）</span>
+            <div class="shopping-image-row">
+                <img class="variation-image-preview" alt="款式图片预览">
+                <button type="button" class="shopping-form-button upload-variation-image-btn">上传图片</button>
                 <input type="file" class="variation-image-input" accept="image/*" hidden>
             </div>
         </div>
     `;
 
-    block.querySelector('.delete-block-btn').addEventListener('click', () => block.remove());
+    const imagePreview = block.querySelector('.variation-image-preview');
+    block.querySelector('.variation-name-input').value = variation.name ?? '';
+    block.querySelector('.variation-price-input').value = variation.price ?? '';
+    imagePreview.src = variation.imageUrl || 'https://i.postimg.cc/PqYp5T5M/image.png';
+    block.querySelector('.delete-block-btn').addEventListener('click', () => {
+      block.remove();
+      document.getElementById('add-product-variation-btn').focus();
+    });
     block.querySelector('.upload-variation-image-btn').addEventListener('click', () => {
       block.querySelector('.variation-image-input').click();
     });
@@ -187,7 +230,7 @@
       if (file) {
         const reader = new FileReader();
         reader.onload = (re) => {
-          block.querySelector('.variation-image-preview').src = re.target.result;
+          imagePreview.src = re.target.result;
         };
         reader.readAsDataURL(file);
       }

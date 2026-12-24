@@ -184,7 +184,7 @@
       if (billState.filterDate) {
         const [year, month] = billState.filterDate.split('-');
         allMatches = allMatches.filter(t => {
-          const d = new Date(t.timestamp);
+          const d = new Date(t.storyTime ?? t.timestamp);
           return d.getFullYear() === parseInt(year) && (d.getMonth() + 1) === parseInt(month);
         });
       }
@@ -236,7 +236,7 @@
         safeAmount = 0;
       }
 
-      const date = new Date(t.timestamp);
+      const date = new Date(t.storyTime ?? t.timestamp);
       const monthStr = `${date.getFullYear()}年${date.getMonth() + 1}月`;
 
       if (monthStr !== lastMonthStr) {
@@ -406,7 +406,7 @@
 
     if (state.activeChatId === chatId) {
       appendMessage(userMsg, chat);
-      triggerAiResponse();
+      triggerAiResponse({ chatId, apiAction: '对转账作出回应', apiTrigger: '发出转账', apiMessage: userMsg });
     } else {
       openChat(chatId);
     }

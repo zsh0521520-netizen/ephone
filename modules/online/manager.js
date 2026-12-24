@@ -2550,20 +2550,22 @@ class OnlineChatManager {
                 const isGemini = proxyUrl === GEMINI_API_URL;
 
                 let response;
+                const apiTrace = globalThis.ApiCallInspector?.step(null, "指定角色生成群聊回复", { path: "联机 → 群聊", chat, target: { id: myChar.characterId, name: mainChat.name, type: '回复角色' }, message: chat.messages?.at(-1) });
                 if (isGemini) {
                     const geminiConfig = this.toGeminiRequest(model, apiKey, systemPrompt, messagesPayload);
-                    response = await fetch(geminiConfig.url, geminiConfig.data);
+                    response = await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace });
                     } else {
                         let reqBody = {
                             model: model,
                             messages: [{ role: 'system', content: systemPrompt }, ...messagesPayload],
-                            temperature: (window.state.globalSettings && window.state.globalSettings.apiTemperature) || 0.8,
+                            temperature: window.state?.globalSettings?.apiTemperatureEnabled === false ? undefined : window.state?.globalSettings?.apiTemperature ?? 0.8,
                             stream: false
                         };
                         if (window.state && window.state.globalSettings && window.state.globalSettings.apiMaxTokens > 0) {
                             reqBody.max_tokens = window.state.globalSettings.apiMaxTokens;
                         }
                         response = await fetch(`${proxyUrl}/v1/chat/completions`, {
+                            apiTrace,
                             method: 'POST',
                             headers: {
                                 'Content-Type': 'application/json',
@@ -2759,7 +2761,7 @@ class OnlineChatManager {
                     parts: [{ text: String(m.content) }]
                 }))
             ];
-            let generationConfig = { temperature: (window.state && window.state.globalSettings && window.state.globalSettings.apiTemperature) || 0.8 };
+            let generationConfig = { temperature: window.state?.globalSettings?.apiTemperatureEnabled === false ? undefined : window.state?.globalSettings?.apiTemperature ?? 0.8 };
             if (window.state && window.state.globalSettings && window.state.globalSettings.apiMaxTokens > 0) {
                 generationConfig.maxOutputTokens = window.state.globalSettings.apiMaxTokens;
             }

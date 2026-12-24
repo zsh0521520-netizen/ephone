@@ -8,6 +8,7 @@ class NotificationManager {
         this.swRegistration = null;
         this.permissionGranted = false;
         this.isInitialized = false;
+        this.nativePermission = 'default';
     }
 
     /**
@@ -15,6 +16,17 @@ class NotificationManager {
      */
     async init() {
         console.log('[通知管理器] 开始初始化...');
+
+        if (window.EPhoneMobileNotifications) {
+            try {
+                await this.checkPermission();
+                this.isInitialized = true;
+                return true;
+            } catch (error) {
+                console.error('[通知管理器] 初始化失败:', error);
+                return false;
+            }
+        }
 
         // 检查浏览器支持
         if (!('serviceWorker' in navigator)) {
@@ -48,7 +60,9 @@ class NotificationManager {
      * 检查并请求通知权限
      */
     async checkPermission() {
-        const permission = Notification.permission;
+        const native = window.EPhoneMobileNotifications;
+        const permission = native ? await native.getPermission() : Notification.permission;
+        if (native) this.nativePermission = permission;
         console.log('[通知管理器] 当前权限状态:', permission);
 
         if (permission === 'granted') {
@@ -76,7 +90,9 @@ class NotificationManager {
     async requestPermission() {
         try {
             console.log('[通知管理器] 请求通知权限...');
-            const permission = await Notification.requestPermission();
+            const native = window.EPhoneMobileNotifications;
+            const permission = native ? await native.requestPermission() : await Notification.requestPermission();
+            if (native) this.nativePermission = permission;
             
             this.permissionGranted = (permission === 'granted');
             console.log('[通知管理器] 权限请求结果:', permission);
@@ -94,6 +110,18 @@ class NotificationManager {
      * @param {Object} options - 通知选项
      */
     async showNotification(title, options = {}) {
+        const native = window.EPhoneMobileNotifications;
+        if (native) {
+            try {
+                if (!await this.checkPermission()) return false;
+                await native.show(title, options);
+                return true;
+            } catch (error) {
+                console.error('[通知管理器] 显示通知失败:', error);
+                return false;
+            }
+        }
+
         // 确保已初始化
         if (!this.isInitialized) {
             console.warn('[通知管理器] 未初始化，正在初始化...');
@@ -233,7 +261,7 @@ class NotificationManager {
      */
     getPermissionStatus() {
         return {
-            permission: Notification.permission,
+            permission: window.EPhoneMobileNotifications ? this.nativePermission : Notification.permission,
             granted: this.permissionGranted,
             initialized: this.isInitialized
         };

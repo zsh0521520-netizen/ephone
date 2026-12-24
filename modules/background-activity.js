@@ -6,6 +6,19 @@
 //       startBackgroundKeepAlive, stopBackgroundKeepAlive, handleVisibilityChange,
 //       bindBackgroundKeepAliveEvents, loadBackgroundKeepAliveSettings
 
+  function isBackgroundQzoneOnly(chat) {
+    const override = chat?.settings?.backgroundQzoneOnly;
+    return typeof override === 'boolean' ? override : state.globalSettings.backgroundQzoneOnly === true;
+  }
+
+  function filterBackgroundActions(chat, actions, startedQzoneOnly = false) {
+    if (!Array.isArray(actions)) return [];
+    const qzoneOnly = startedQzoneOnly || isBackgroundQzoneOnly(chat);
+    const socialTypes = ['qzone_post', 'qzone_comment', 'qzone_like', 'repost', 'qzone_delete_post'];
+    return actions.filter(action => action && typeof action.type === 'string' &&
+      (!qzoneOnly || socialTypes.includes(action.type)));
+  }
+
   function startBackgroundSimulation() {
     if (simulationIntervalId) return;
     const intervalSeconds = state.globalSettings.backgroundActivityInterval || 60;
@@ -36,6 +49,7 @@
     const allSingleChats = Object.values(state.chats).filter(chat => !chat.isGroup);
     allSingleChats.forEach(chat => {
       if (chat.relationship?.status === 'blocked_by_user') {
+        if (isBackgroundQzoneOnly(chat)) return;
         const blockedTimestamp = chat.relationship.blockedTimestamp;
         if (!blockedTimestamp) return;
         const blockedDuration = Date.now() - blockedTimestamp;
@@ -57,6 +71,7 @@
           console.log(`角色 "${chat.name}" 被唤醒，准备独立行动...`);
           triggerInactiveAiAction(chat.id);
         }
+        if (isBackgroundQzoneOnly(chat)) return;
         // 检查是否可以帮助用户清空购物车
         checkAndClearShoppingCart(chat.id);
         // 情侣空间 AI 自主决定模式 - 后台触发
@@ -151,12 +166,14 @@
 
           if (generatedActions && generatedActions.length > 0) {
             for (const action of generatedActions) {
+              if (!await window.CharacterIdentity.prepare({ id: `npc_${npc.id}`, originalName: npc.name }, action)) continue;
               if (action.type === 'qzone_comment') {
 
                 const post = await db.qzonePosts.get(action.postId);
                 if (post) {
                   if (!post.comments) post.comments = [];
                   post.comments.push({
+                    ...window.CharacterIdentity.commentFields(action),
                     commenterName: npc.name,
                     text: action.commentText,
                     replyTo: action.replyTo || null,
@@ -250,7 +267,7 @@
       const commentsString = (post.comments || [])
         .map(c => {
           if (typeof c === 'object' && c.commenterName) {
-            const commenterDisplayName = getDisplayNameByOriginalName(c.commenterName);
+            const commenterDisplayName = window.CharacterIdentity.commentContext(c);
             return `- **${commenterDisplayName}**: ${c.text}`;
           }
           return `- ${c}`;
@@ -288,7 +305,7 @@ ${commentsString || '(暂无评论)'}
     }
 
 
-    const systemPrompt = `
+    const systemPrompt = window.CharacterIdentity.buildContext({ id: npcAuthorId, originalName: npc.name }) + `
 # 你的任务
 你是一个虚拟社区的AI。你的核心任务是扮演角色"${npc.name}"，并根据其人设，通过【发布新动态】或【评论/回复帖子】来参与社区互动。
 
@@ -327,9 +344,11 @@ ${tasksString}
       let isGemini = proxyUrl.includes('generativelanguage');
       let geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messagesForApi);
 
+      const apiTrace = globalThis.ApiCallInspector?.step(null, "决定本轮自主行动", { path: "后台活动 → 独立角色", trigger: '后台定时检查', target: { id: npc.id, name: npc.name, type: '独立角色' } });
       const response = isGemini ?
-        await fetch(geminiConfig.url, geminiConfig.data) :
+        await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
         await fetch(`${proxyUrl}/v1/chat/completions`, {
+          apiTrace,
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -341,7 +360,7 @@ ${tasksString}
               role: 'system',
               content: systemPrompt
             }, ...messagesForApi],
-            temperature: state.globalSettings.apiTemperature || 0.9,
+            temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.9,
             ...(state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined ? { top_p: state.globalSettings.apiTopP } : {}),
             ...(state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens !== undefined ? { max_tokens: state.globalSettings.apiMaxTokens } : {}),
             ...(state.globalSettings.apiPresencePenaltyEnabled && state.globalSettings.apiPresencePenalty !== undefined ? { presence_penalty: state.globalSettings.apiPresencePenalty } : {}),

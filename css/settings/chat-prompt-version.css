@@ -1,0 +1,120 @@
+#api-settings-screen .chat-prompt-version-trigger {
+  width: 100%;
+  min-height: 48px;
+  gap: 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border-color);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.chat-prompt-version-trigger > span:first-child {
+  font-weight: 600;
+}
+
+.chat-prompt-version-current {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 0.875em;
+}
+
+#chat-prompt-version-dialog {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(360px, calc(100% - 40px));
+  max-height: calc(100% - 40px);
+  overflow: auto;
+  padding: 20px;
+  border: 1px solid var(--border-color);
+  border-radius: 18px;
+  background: var(--secondary-bg);
+  color: var(--text-primary);
+  font: inherit;
+  box-shadow: 0 12px 36px rgb(0 0 0 / 17%);
+}
+
+#chat-prompt-version-dialog::backdrop {
+  background: rgb(0 0 0 / 36%);
+}
+
+#chat-prompt-version-dialog h2 {
+  margin: 0;
+  font-size: 1.2em;
+  font-weight: 650;
+}
+
+#chat-prompt-version-description,
+#chat-prompt-version-error {
+  margin: 6px 0 14px;
+  font-size: 0.875em;
+  line-height: 1.45;
+}
+
+#chat-prompt-version-description {
+  color: var(--text-secondary);
+}
+
+#chat-prompt-version-dialog fieldset {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-block: 1px solid var(--border-color);
+}
+
+#chat-prompt-version-dialog fieldset label:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+#chat-prompt-version-dialog fieldset label + label {
+  border-top: 1px solid var(--border-color);
+}
+
+#chat-prompt-version-dialog input {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin: 0 2px 0 0;
+  accent-color: var(--accent-color);
+}
+
+.chat-prompt-version-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.chat-prompt-version-actions button {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.chat-prompt-version-actions button[type="submit"] {
+  background: var(--accent-color);
+  color: #fff;
+  font-weight: 600;
+}
+
+.chat-prompt-version-actions button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

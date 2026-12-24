@@ -11,6 +11,9 @@
   function showScreen(screenId) {
     // 检查是否从你画我猜屏幕离开
     const currentActiveScreen = document.querySelector('.screen.active');
+    if (currentActiveScreen?.id === 'character-phone-screen' && screenId !== 'character-phone-screen') {
+      window.leaveCPhoneQQ?.();
+    }
     if (currentActiveScreen?.id === 'font-settings-screen' && screenId !== 'font-settings-screen' && !fontLeavingAllowed) {
       void leaveFontSettings(screenId);
       return;
@@ -89,11 +92,15 @@
       // 从聊天设置或长期记忆返回时，重新渲染当前消息并定位到最新一条。
       if (['chat-settings-screen', 'long-term-memory-screen'].includes(currentActiveScreen?.id) && state.activeChatId) {
         renderChatInterface(state.activeChatId);
+      } else if (['browser-screen', 'todo-list-screen', 'shopping-screen', 'cart-screen'].includes(currentActiveScreen?.id) && state.activeChatId) {
+        renderChatInterface(state.activeChatId);
       }
+      window.CharacterImageReferences?.showAssistantPhotoNotice(state.activeChatId);
     }
     if (screenId === 'font-settings-screen') {
       openFontSettings();
     }
+    window.refreshAppearanceVariables?.();
   }
   window.updateListenTogetherIconProxy = () => { };
 
@@ -422,7 +429,7 @@
             ${avatarGroupHtml}
             <div class="info">
                 <div class="name-line">
-                    <span class="name">${chat.name}</span>
+                    <span class="name">${escapeHTML(!chat.isGroup && window.CharacterIdentity ? window.CharacterIdentity.display(chat.originalName, chat.id) : chat.name)}</span>
                     ${chat.isGroup ? '<span class="group-tag">群聊</span>' : ''}
                 </div>
                 <div class="last-msg" style="color: ${chat.isGroup ? 'var(--text-secondary)' : '#b5b5b5'}; font-style: italic;">${lastMsgDisplay}</div>
@@ -467,6 +474,17 @@
             await db.chats.put(chat);
             renderChatList();
             break;
+          case 'copy':
+            try {
+              const copied = await copyPrivateChat(chat.id);
+              state.chats[copied.id] = copied;
+              renderChatList();
+              showToast('已复制角色，备注为「副本」', 'success');
+            } catch (error) {
+              console.error('复制角色失败', error);
+              showToast('复制角色失败，请重试。', 'error');
+            }
+            break;
           case 'delete':
             const deleteConfirmed = await showCustomConfirm('删除对话', `确定要删除与 "${chat.name}" 的整个对话吗？此操作不可撤销。`, {
               confirmButtonClass: 'btn-danger'
@@ -475,9 +493,12 @@
               if (musicState.isActive && musicState.activeChatId === chat.id) {
                 await endListenTogetherSession(false);
               }
+              await db.transaction('rw', db.chats, db.imageReferences, async () => {
+                await db.chats.delete(chat.id);
+                await db.imageReferences.where('chatId').equals(chat.id).delete();
+              });
               delete state.chats[chat.id];
               if (state.activeChatId === chat.id) state.activeChatId = null;
-              await db.chats.delete(chat.id);
               renderChatList();
             }
             break;
@@ -524,38 +545,90 @@
 
 
 
+  async function copyPrivateChat(sourceId) {
+    const id = `chat_${Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('')}`;
+    const tables = [db.chats, db.memories, db.callRecords, db.videoAttachments, db.imageReferences, db.generationPreferences];
+    return db.transaction('rw', tables, async () => {
+      // IndexedDB returns a detached record. Publish it to the list only after the transaction commits.
+      const copied = await db.chats.get(sourceId);
+      if (!copied || copied.isGroup || copied.isOnlineFriend || copied.isGroupChat) throw new Error('只能复制单聊角色。');
+
+      copied.id = id;
+      copied.originalName ||= copied.name;
+      copied.name = '副本';
+      copied.unreadCount = 0;
+      copied.settings ||= {};
+      if (!copied.settings.linkedWorldBookIds && copied.settings.linkedWorldBookId) {
+        copied.settings.linkedWorldBookIds = [copied.settings.linkedWorldBookId];
+        delete copied.settings.linkedWorldBookId;
+      }
+      if (copied.status) copied.status.isBusy = false;
+      delete copied.apiHistory;
+      delete copied.mailContactId;
+      if (copied.relationship) delete copied.relationship.mailContactId;
+      window.normalMemoryManager?.rebindCopiedSources(copied, sourceId);
+
+      copied.history ||= [];
+      const mediaIds = [...new Set(copied.history.map(message => message.video?.mediaId).filter(Boolean))];
+      const mediaMap = new Map();
+      const media = (await db.videoAttachments.bulkGet(mediaIds)).filter(Boolean).map((row, index) => {
+        const mediaId = `${id}_video_${index}`;
+        mediaMap.set(row.id, mediaId);
+        return { ...row, id: mediaId, chatId: id };
+      });
+      for (const message of copied.history) {
+        if (message.senderId === sourceId) message.senderId = id;
+        if (message.quote?.senderId === sourceId) message.quote.senderId = id;
+        const mediaId = mediaMap.get(message.video?.mediaId);
+        if (mediaId) message.video.mediaId = mediaId;
+      }
+
+      const memories = await db.memories.where('chatId').equals(sourceId).toArray();
+      for (const memory of memories) {
+        delete memory.id;
+        memory.chatId = id;
+        if (memory.authorId === sourceId || (!memory.authorId && memory.type === 'ai_generated')) memory.authorId = id;
+      }
+      const calls = (await db.callRecords.where('chatId').equals(sourceId).toArray())
+        .filter(call => call.status !== 'active');
+      for (const call of calls) {
+        delete call.id;
+        call.chatId = id;
+      }
+      const references = (await db.imageReferences.where('chatId').equals(sourceId).toArray()).map(row => ({ ...row, chatId: id }));
+      const preferences = (await db.generationPreferences.where('chatId').equals(sourceId).toArray())
+        .map((row, index) => ({ ...row, id: `${id}_preference_${index}`, chatId: id }));
+
+      if (media.length) await db.videoAttachments.bulkAdd(media);
+      if (memories.length) await db.memories.bulkAdd(memories);
+      if (calls.length) await db.callRecords.bulkAdd(calls);
+      if (references.length) await db.imageReferences.bulkAdd(references);
+      if (preferences.length) await db.generationPreferences.bulkAdd(preferences);
+      await db.chats.add(copied);
+      return copied;
+    });
+  }
+
   function showChatListActions(chat) {
     return new Promise(resolve => {
       const modal = document.getElementById('chat-list-actions-modal');
       const pinBtn = document.getElementById('chat-list-action-pin');
+      const copyBtn = document.getElementById('chat-list-action-copy');
       const deleteBtn = document.getElementById('chat-list-action-delete');
       const cancelBtn = document.getElementById('chat-list-action-cancel');
 
-
       pinBtn.textContent = chat.isPinned ? '取消置顶' : '置顶聊天';
+      copyBtn.hidden = !!(chat.isGroup || chat.isOnlineFriend || chat.isGroupChat);
 
-
-      const newPinBtn = pinBtn.cloneNode(true);
-      pinBtn.parentNode.replaceChild(newPinBtn, pinBtn);
-      newPinBtn.onclick = () => {
+      const finish = action => {
         modal.classList.remove('visible');
-        resolve('pin');
+        resolve(action);
       };
 
-      const newDeleteBtn = deleteBtn.cloneNode(true);
-      deleteBtn.parentNode.replaceChild(newDeleteBtn, deleteBtn);
-      newDeleteBtn.onclick = () => {
-        modal.classList.remove('visible');
-        resolve('delete');
-      };
-
-      const newCancelBtn = cancelBtn.cloneNode(true);
-      cancelBtn.parentNode.replaceChild(newCancelBtn, cancelBtn);
-      newCancelBtn.onclick = () => {
-        modal.classList.remove('visible');
-        resolve(null);
-      };
-
+      pinBtn.onclick = () => finish('pin');
+      copyBtn.onclick = copyBtn.hidden ? null : () => finish('copy');
+      deleteBtn.onclick = () => finish('delete');
+      cancelBtn.onclick = () => finish(null);
       modal.classList.add('visible');
     });
   }

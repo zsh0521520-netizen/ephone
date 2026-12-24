@@ -36,7 +36,7 @@
 
         const startMessage = {
           role: 'system',
-          content: '[系统提示：用户打开了五子棋棋盘，游戏开始了。]',
+          content: `[系统提示：${window.RemarkNames.participantNames(state.chats[chatId]).user}打开了五子棋棋盘，游戏开始了。]`,
           timestamp: Date.now(),
           isHidden: true
         };
@@ -68,7 +68,7 @@
 
       const endMessage = {
         role: 'system',
-        content: '[系统提示：用户关闭了五子棋棋盘，游戏结束了。]',
+        content: `[系统提示：${window.RemarkNames.participantNames(state.chats[chatId]).user}关闭了五子棋棋盘，游戏结束了。]`,
         timestamp: Date.now(),
         isHidden: true
       };

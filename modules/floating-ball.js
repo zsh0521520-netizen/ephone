@@ -452,7 +452,9 @@
     if (type === 'api') {
       renderApiSubmenu();
     } else if (type === 'template') {
-      renderTemplateSubmenu();
+      floatingBallState.submenuOpen = false;
+      window.openChatSettingsTemplates?.();
+      return;
     }
     
     // 先临时显示子菜单以获取真实尺寸
@@ -706,8 +708,9 @@
     if (!preset) return;
     
     // 加载预设
-    state.apiConfig = {
+    const nextApiConfig = {
       id: 'main',
+      embeddingConfig: state.apiConfig.embeddingConfig,
       ...window.ttsProvider.apiFields({ ...state.apiConfig, ...preset }),
       proxyUrl: preset.proxyUrl,
       apiKey: preset.apiKey,
@@ -729,7 +732,12 @@
       minimaxModel: preset.minimaxModel
     };
     
-    await db.apiConfig.put(state.apiConfig);
+    if (window.vectorMemoryManager) {
+      if (!await window.vectorMemoryManager.saveApiConfiguration(nextApiConfig)) return;
+    } else {
+      await db.apiConfig.put(nextApiConfig);
+      Object.assign(state.apiConfig, nextApiConfig);
+    }
     
     if (typeof showToast === 'function') {
       showToast(`已切换到：${preset.name}`);
@@ -919,6 +927,7 @@
       
       try {
         const response = await fetch(`${proxyUrl}/models`, {
+          apiTrace: globalThis.ApiCallInspector?.step(null, '获取角色专用模型列表', { path: '模型设置 → 角色独立设置', chat, trigger: '点获取模型' }),
           method: 'GET',
           headers: {
             'Authorization': `Bearer ${apiKey}`,

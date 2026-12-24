@@ -79,6 +79,7 @@
 
         // B. 记账
         await db.userTransactions.add({
+          ...window.StoryTime?.transaction(cardChatId),
           timestamp: Date.now(),
           type: 'expense',
           amount: totalCost,
@@ -90,11 +91,12 @@
         if (providerChat) {
           const itemNames = selectedItems.map(i => productMap.get(i.productId).name).join('、');
           const remaining = wallet.kinshipCards[cardIndex].limit - wallet.kinshipCards[cardIndex].spent;
+          const { user, character } = window.RemarkNames.participantNames(providerChat);
 
           const notifyMsg = {
             role: 'system',
             type: 'pat_message', // 【修改】使用灰色系统消息样式
-            content: `你使用亲属卡消费 ¥${totalCost.toFixed(2)} 购买了：${itemNames} (余 ¥${remaining.toFixed(2)})`,
+            content: `${user}使用${character ? `${character}的` : ''}亲属卡消费 ¥${totalCost.toFixed(2)} 购买了：${itemNames} (余 ¥${remaining.toFixed(2)})`,
             timestamp: Date.now()
             // 【修改】移除 isHidden: true，使其可见
           };
@@ -139,7 +141,7 @@
           const selfBuyMsg = {
             role: 'system',
             type: 'pat_message',
-            content: `你购买了：${itemNames}`,
+            content: `${window.RemarkNames.participantNames(chat).user}购买了：${itemNames}`,
             timestamp: Date.now()
           };
           chat.history.push(selfBuyMsg);
@@ -148,10 +150,6 @@
 
         // 3. 返回聊天界面
         showScreen('chat-interface-screen');
-        // 如果刚才有新消息推入（余额支付通知），刷新一下界面
-        if (paymentMethod === 'balance') {
-          renderChatInterface(state.activeChatId);
-        }
       }
     }
   }
@@ -198,10 +196,12 @@
 
 
     if (recipients && recipients.length > 0) {
-      const recipientDisplayNames = recipients.map(originalName => getDisplayNameInGroup(chat, originalName)).join('、');
+      const { user } = window.RemarkNames.participantNames(chat);
+      const namedRecipients = recipients.map(name => window.RemarkNames.eventName(chat, name)).filter(Boolean);
+      const target = namedRecipients.length ? `向${namedRecipients.join('、')}` : '';
       const hiddenMessage = {
         role: 'system',
-        content: `[系统提示：用户 (${chat.settings.myNickname || '我'}) 送出了一份礼物，收礼人是：${recipientDisplayNames}。请收礼的角色表示感谢，其他角色可以自由发挥。]`,
+        content: `[系统提示：${user}${target}送出了一份礼物。请收到礼物的角色根据人设回应。]`,
         timestamp: Date.now() + 1,
         isHidden: true
       };
@@ -233,7 +233,7 @@
     message.items.forEach(item => {
       itemsHtml += `<tr><td class="item-name">${item.name}</td><td class="item-qty">${item.quantity}</td><td class="item-price">¥${item.price.toFixed(2)}</td><td class="item-subtotal">¥${(item.price * item.quantity).toFixed(2)}</td></tr>`;
     });
-    receiptBody.innerHTML = `<div class="receipt-header"><h3>购物中心</h3><p>交易时间: ${new Date(message.timestamp).toLocaleString()}</p></div><table class="receipt-items-table"><thead><tr><th class="item-name">商品</th><th class="item-qty">数量</th><th class="item-price">单价</th><th class="item-subtotal">小计</th></tr></thead><tbody>${itemsHtml}</tbody></table><div class="receipt-total">总计: ¥${message.total.toFixed(2)}</div><div class="receipt-footer">感谢您的惠顾，欢迎再次光临！</div>`;
+    receiptBody.innerHTML = `<div class="receipt-header"><h3>购物中心</h3><p>交易时间: ${new Date(window.StoryTime?.message(message) ?? message.timestamp).toLocaleString()}</p></div><table class="receipt-items-table"><thead><tr><th class="item-name">商品</th><th class="item-qty">数量</th><th class="item-price">单价</th><th class="item-subtotal">小计</th></tr></thead><tbody>${itemsHtml}</tbody></table><div class="receipt-total">总计: ¥${message.total.toFixed(2)}</div><div class="receipt-footer">感谢您的惠顾，欢迎再次光临！</div>`;
     document.getElementById('gift-receipt-modal').classList.add('visible');
   }
 

@@ -15,6 +15,7 @@
   let publicSequence = 0;
   let turnstilePromise;
   let challengeWidgetId;
+  let releaseMobileChallenge;
   let refreshTimer;
   let noticeCountdownTimer;
   let viewSequence = 0;
@@ -107,6 +108,17 @@
     const host = root.querySelector('.mailbox-challenge');
     if (!host) return;
     try {
+      if (window.EPhoneMobileFeedback) {
+        releaseMobileChallenge?.();
+        host.dataset.token = '';
+        releaseMobileChallenge = window.EPhoneMobileFeedback(host, token => {
+          host.dataset.token = token;
+        }, message => {
+          host.dataset.token = '';
+          status(message, true);
+        });
+        return;
+      }
       const turnstile = await loadTurnstile();
       if (!host.isConnected) return;
       challengeWidgetId = turnstile.render(host, {
@@ -119,10 +131,19 @@
     } catch (error) { status(error.message, true); }
   }
   function clearChallenge() {
+    releaseMobileChallenge?.();
+    releaseMobileChallenge = undefined;
     if (challengeWidgetId !== undefined && window.turnstile) {
       try { window.turnstile.remove(challengeWidgetId); } catch (_) { /* 页面已关闭 */ }
     }
     challengeWidgetId = undefined;
+  }
+  function resetChallenge() {
+    if (window.EPhoneMobileFeedback) {
+      void renderChallenge();
+    } else if (challengeWidgetId !== undefined && window.turnstile) {
+      window.turnstile.reset(challengeWidgetId);
+    }
   }
 
   function clearNoticeCountdown() {
@@ -279,7 +300,7 @@
       root, prefix: 'mailbox', product: 'ephone', state, request, credential: getCredential,
       owned: ownedThreads, saveOwned, renderList, openThread, loadPublic, status,
       confirm: confirmAction, formData: formDataFrom, clearChallenge, renderChallenge,
-      resetChallenge: () => { if (challengeWidgetId !== undefined && window.turnstile) window.turnstile.reset(challengeWidgetId); }
+      resetChallenge
     });
 
     root.addEventListener('click', handleClick);
@@ -900,7 +921,7 @@
         form.querySelector('[type="submit"]').disabled = false;
         const challenge = form.querySelector('.mailbox-challenge');
         if (challenge) challenge.dataset.token = '';
-        if (challengeWidgetId !== undefined && window.turnstile) window.turnstile.reset(challengeWidgetId);
+        resetChallenge();
       }
     }
   }

@@ -277,7 +277,7 @@
             );
           } catch (error) {
             a.status(error.message, true);
-            if (window.turnstile && a.resetChallenge) a.resetChallenge();
+            a.resetChallenge?.();
           } finally {
             b.disabled = false;
           }

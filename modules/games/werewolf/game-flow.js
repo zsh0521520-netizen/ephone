@@ -180,6 +180,7 @@
 
     werewolfGameState.isActive = true;
     werewolfGameState.currentDay = 1;
+    werewolfGameState.startedAt = Date.now();
     werewolfGameState.currentPhase = 'start';
     werewolfGameState.gameLog = [];
     werewolfGameState.discussionLog = [];
@@ -556,9 +557,10 @@
       }];
       let geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messagesForApi);
 
+      const apiTrace = globalThis.ApiCallInspector?.step(null, '生成白天开场讨论', { path: '游戏 → 狼人杀', target: { id: werewolfGameState.startedAt, name: werewolfGameState.currentPhase, type: '本局狼人杀' }, objects: werewolfGameState.players.map(player => ({ id: player.id, name: player.name, type: '本局玩家' })) });
       const response = isGemini ?
-        await fetch(geminiConfig.url, geminiConfig.data) :
-        await fetch(`${proxyUrl}/v1/chat/completions`, {
+        await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
+        await fetch(`${proxyUrl}/v1/chat/completions`, { apiTrace,
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -570,7 +572,7 @@
               role: 'system',
               content: systemPrompt
             }, ...messagesForApi],
-            temperature: state.globalSettings.apiTemperature || 0.95,
+            temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.95,
           })
         });
 

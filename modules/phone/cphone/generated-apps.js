@@ -18,7 +18,7 @@
     const userDisplayNameForAI = (state.qzoneSettings.nickname === '{{user}}' || !state.qzoneSettings.nickname) ? '用户' : state.qzoneSettings.nickname;
 
     const longTermMemoryContext = getMemoryContextForPrompt(chat) || '无';
-    const maxMemory = chat.settings.maxMemory || 10;
+    const maxMemory = window.ShortTermMemory?.effectiveLimit(chat) ?? (parseInt(chat.settings.maxMemory) || 10);
     const recentHistory_RAW = chat.history.slice(-maxMemory);
     const filteredHistory = await filterHistoryWithDoNotSendRules(recentHistory_RAW, activeCharacterId);
     const recentHistoryWithUser = filteredHistory.map(msg => `${msg.role === 'user' ? userDisplayNameForAI : chat.name}: ${String(msg.content).substring(0, 30)}...`).join('\n');
@@ -28,24 +28,7 @@
       .map(book => `\n## 世界书《${book.name}》设定:\n${book.content.filter(e => e.enabled).map(e => `- ${e.content}`).join('\n')}`)
       .join('');
 
-    const summary3Hours = generateSummaryForTimeframe(chat, 3, 'hours');
-    const summary6Hours = generateSummaryForTimeframe(chat, 6, 'hours');
-    const summary9Hours = generateSummaryForTimeframe(chat, 9, 'hours');
-    const summaryToday = generateSummaryForTimeframe(chat, 1, 'days');
-    const summary3Days = generateSummaryForTimeframe(chat, 3, 'days');
-    const summary7Days = generateSummaryForTimeframe(chat, 7, 'days');
-
-    let multiLayeredSummaryContext = '';
-    if (summary3Hours || summary6Hours || summary9Hours || summaryToday || summary3Days || summary7Days) {
-      multiLayeredSummaryContext += `\n# 智能总结 (基于不同时间维度的对话回顾)\n`;
-      if (summary3Hours) multiLayeredSummaryContext += summary3Hours;
-      if (summary6Hours) multiLayeredSummaryContext += summary6Hours;
-      if (summary9Hours) multiLayeredSummaryContext += summary9Hours;
-      if (summary3Hours || summary6Hours || summary9Hours) multiLayeredSummaryContext += '\n';
-      if (summaryToday) multiLayeredSummaryContext += summaryToday;
-      if (summary3Days) multiLayeredSummaryContext += summary3Days;
-      if (summary7Days) multiLayeredSummaryContext += summary7Days;
-    }
+    const multiLayeredSummaryContext = await buildIntelligentSummaryContext(chat);
     const userPersona = chat.settings.myPersona || '(未设置)';
     const systemPrompt = `
 # 你的任务
@@ -95,15 +78,17 @@ ${recentHistoryWithUser}
               role: 'system',
               content: systemPrompt
             }, ...messagesForApi],
-            temperature: state.globalSettings.apiTemperature || 0.9
+            temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.9
         };
         if (state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined) reqBody.top_p = state.globalSettings.apiTopP;
         if (state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens > 0) reqBody.max_tokens = state.globalSettings.apiMaxTokens;
         if (state.globalSettings.apiPresencePenaltyEnabled && state.globalSettings.apiPresencePenalty !== undefined) reqBody.presence_penalty = state.globalSettings.apiPresencePenalty;
         if (state.globalSettings.apiFrequencyPenaltyEnabled && state.globalSettings.apiFrequencyPenalty !== undefined) reqBody.frequency_penalty = state.globalSettings.apiFrequencyPenalty;
+        const apiTrace = globalThis.ApiCallInspector?.step(null, "生成角色的备忘录", { chat, path: '查手机 → 备忘录' });
         const response = isGemini ?
-          await fetch(geminiConfig.url, geminiConfig.data) :
+          await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
           await fetch(`${proxyUrl}/v1/chat/completions`, {
+            apiTrace,
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -175,7 +160,7 @@ ${recentHistoryWithUser}
 
     const userDisplayNameForAI = (state.qzoneSettings.nickname === '{{user}}' || !state.qzoneSettings.nickname) ? '用户' : state.qzoneSettings.nickname;
     const longTermMemoryContext = getMemoryContextForPrompt(chat) || '无';
-    const maxMemory = chat.settings.maxMemory || 10;
+    const maxMemory = window.ShortTermMemory?.effectiveLimit(chat) ?? (parseInt(chat.settings.maxMemory) || 10);
     const recentHistory_RAW = chat.history.slice(-maxMemory);
     const filteredHistory = await filterHistoryWithDoNotSendRules(recentHistory_RAW, activeCharacterId);
     const recentHistoryWithUser = filteredHistory.map(msg => `${msg.role === 'user' ? userDisplayNameForAI : chat.name}: ${String(msg.content).substring(0, 30)}...`).join('\n');
@@ -184,24 +169,7 @@ ${recentHistoryWithUser}
       .filter(Boolean)
       .map(book => `\n## 世界书《${book.name}》设定:\n${book.content.filter(e => e.enabled).map(e => `- ${e.content}`).join('\n')}`)
       .join('');
-    const summary3Hours = generateSummaryForTimeframe(chat, 3, 'hours');
-    const summary6Hours = generateSummaryForTimeframe(chat, 6, 'hours');
-    const summary9Hours = generateSummaryForTimeframe(chat, 9, 'hours');
-    const summaryToday = generateSummaryForTimeframe(chat, 1, 'days');
-    const summary3Days = generateSummaryForTimeframe(chat, 3, 'days');
-    const summary7Days = generateSummaryForTimeframe(chat, 7, 'days');
-
-    let multiLayeredSummaryContext = '';
-    if (summary3Hours || summary6Hours || summary9Hours || summaryToday || summary3Days || summary7Days) {
-      multiLayeredSummaryContext += `\n# 智能总结 (基于不同时间维度的对话回顾)\n`;
-      if (summary3Hours) multiLayeredSummaryContext += summary3Hours;
-      if (summary6Hours) multiLayeredSummaryContext += summary6Hours;
-      if (summary9Hours) multiLayeredSummaryContext += summary9Hours;
-      if (summary3Hours || summary6Hours || summary9Hours) multiLayeredSummaryContext += '\n';
-      if (summaryToday) multiLayeredSummaryContext += summaryToday;
-      if (summary3Days) multiLayeredSummaryContext += summary3Days;
-      if (summary7Days) multiLayeredSummaryContext += summary7Days;
-    }
+    const multiLayeredSummaryContext = await buildIntelligentSummaryContext(chat);
 
     const systemPrompt = `
 # 你的任务
@@ -261,15 +229,17 @@ ${recentHistoryWithUser}
               role: 'system',
               content: systemPrompt
             }, ...messagesForApi],
-            temperature: state.globalSettings.apiTemperature || 0.9
+            temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.9
         };
         if (state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined) reqBody.top_p = state.globalSettings.apiTopP;
         if (state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens > 0) reqBody.max_tokens = state.globalSettings.apiMaxTokens;
         if (state.globalSettings.apiPresencePenaltyEnabled && state.globalSettings.apiPresencePenalty !== undefined) reqBody.presence_penalty = state.globalSettings.apiPresencePenalty;
         if (state.globalSettings.apiFrequencyPenaltyEnabled && state.globalSettings.apiFrequencyPenalty !== undefined) reqBody.frequency_penalty = state.globalSettings.apiFrequencyPenalty;
+        const apiTrace = globalThis.ApiCallInspector?.step(null, "生成角色的地图记录", { chat, path: '查手机 → 地图记录' });
         const response = isGemini ?
-          await fetch(geminiConfig.url, geminiConfig.data) :
+          await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
           await fetch(`${proxyUrl}/v1/chat/completions`, {
+            apiTrace,
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -378,7 +348,7 @@ ${recentHistoryWithUser}
     const userDisplayNameForAI = (state.qzoneSettings.nickname === '{{user}}' || !state.qzoneSettings.nickname) ? '用户' : state.qzoneSettings.nickname;
 
     const longTermMemoryContext = getMemoryContextForPrompt(chat) || '无';
-    const maxMemory = chat.settings.maxMemory || 10;
+    const maxMemory = window.ShortTermMemory?.effectiveLimit(chat) ?? (parseInt(chat.settings.maxMemory) || 10);
     const recentHistory_RAW = chat.history.slice(-maxMemory);
     const filteredHistory = await filterHistoryWithDoNotSendRules(recentHistory_RAW, activeCharacterId);
     const recentHistoryWithUser = filteredHistory.map(msg => `${msg.role === 'user' ? userDisplayNameForAI : chat.name}: ${String(msg.content).substring(0, 30)}...`).join('\n');
@@ -387,24 +357,7 @@ ${recentHistoryWithUser}
       .filter(Boolean)
       .map(book => `\n## 世界书《${book.name}》设定:\n${book.content.filter(e => e.enabled).map(e => `- ${e.content}`).join('\n')}`)
       .join('');
-    const summary3Hours = generateSummaryForTimeframe(chat, 3, 'hours');
-    const summary6Hours = generateSummaryForTimeframe(chat, 6, 'hours');
-    const summary9Hours = generateSummaryForTimeframe(chat, 9, 'hours');
-    const summaryToday = generateSummaryForTimeframe(chat, 1, 'days');
-    const summary3Days = generateSummaryForTimeframe(chat, 3, 'days');
-    const summary7Days = generateSummaryForTimeframe(chat, 7, 'days');
-
-    let multiLayeredSummaryContext = '';
-    if (summary3Hours || summary6Hours || summary9Hours || summaryToday || summary3Days || summary7Days) {
-      multiLayeredSummaryContext += `\n# 智能总结 (基于不同时间维度的对话回顾)\n`;
-      if (summary3Hours) multiLayeredSummaryContext += summary3Hours;
-      if (summary6Hours) multiLayeredSummaryContext += summary6Hours;
-      if (summary9Hours) multiLayeredSummaryContext += summary9Hours;
-      if (summary3Hours || summary6Hours || summary9Hours) multiLayeredSummaryContext += '\n';
-      if (summaryToday) multiLayeredSummaryContext += summaryToday;
-      if (summary3Days) multiLayeredSummaryContext += summary3Days;
-      if (summary7Days) multiLayeredSummaryContext += summary7Days;
-    }
+    const multiLayeredSummaryContext = await buildIntelligentSummaryContext(chat);
 
     const systemPrompt = `
 # 你的任务
@@ -456,15 +409,17 @@ ${recentHistoryWithUser}
               role: 'system',
               content: systemPrompt
             }, ...messagesForApi],
-            temperature: state.globalSettings.apiTemperature || 0.9
+            temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.9
         };
         if (state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined) reqBody.top_p = state.globalSettings.apiTopP;
         if (state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens > 0) reqBody.max_tokens = state.globalSettings.apiMaxTokens;
         if (state.globalSettings.apiPresencePenaltyEnabled && state.globalSettings.apiPresencePenalty !== undefined) reqBody.presence_penalty = state.globalSettings.apiPresencePenalty;
         if (state.globalSettings.apiFrequencyPenaltyEnabled && state.globalSettings.apiFrequencyPenalty !== undefined) reqBody.frequency_penalty = state.globalSettings.apiFrequencyPenalty;
+        const apiTrace = globalThis.ApiCallInspector?.step(null, "生成角色的使用记录", { chat, path: '查手机 → 使用记录' });
         const response = isGemini ?
-          await fetch(geminiConfig.url, geminiConfig.data) :
+          await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
           await fetch(`${proxyUrl}/v1/chat/completions`, {
+            apiTrace,
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -552,7 +507,7 @@ ${recentHistoryWithUser}
     const userDisplayNameForAI = (state.qzoneSettings.nickname === '{{user}}' || !state.qzoneSettings.nickname) ? '用户' : state.qzoneSettings.nickname;
 
     // 2. 准备记忆和世界观
-    const maxMemory = chat.settings.maxMemory || 10;
+    const maxMemory = window.ShortTermMemory?.effectiveLimit(chat) ?? (parseInt(chat.settings.maxMemory) || 10);
     const recentHistory_RAW = chat.history.slice(-maxMemory);
     const filteredHistory = await filterHistoryWithDoNotSendRules(recentHistory_RAW, activeCharacterId);
     const recentHistoryWithUser = filteredHistory.map(msg => `${msg.role === 'user' ? userDisplayNameForAI : chat.name}: ${String(msg.content).substring(0, 30)}...`).join('\n');
@@ -600,16 +555,18 @@ ${recentHistoryWithUser}
       let isGemini = proxyUrl.includes('generativelanguage');
       let geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messagesForApi);
 
+      const apiTrace = globalThis.ApiCallInspector?.step(null, "生成角色的B 站记录", { chat, path: '查手机 → B 站记录' });
       const response = isGemini ?
-        await fetch(geminiConfig.url, geminiConfig.data) :
+        await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
         await fetch(`${proxyUrl}/v1/chat/completions`, {
+          apiTrace,
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
           body: JSON.stringify((() => {
             let reqBody = {
               model: model,
               messages: [{ role: 'system', content: systemPrompt }, ...messagesForApi],
-              temperature: state.globalSettings.apiTemperature || 1.0
+              temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 1.0
             };
             if (state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined) reqBody.top_p = state.globalSettings.apiTopP;
             if (state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens > 0) reqBody.max_tokens = state.globalSettings.apiMaxTokens;
@@ -784,7 +741,7 @@ ${recentHistoryWithUser}
     const userDisplayNameForAI = (state.qzoneSettings.nickname === '{{user}}' || !state.qzoneSettings.nickname) ? '用户' : state.qzoneSettings.nickname;
 
     const longTermMemoryContext = getMemoryContextForPrompt(chat) || '无';
-    const maxMemory = chat.settings.maxMemory || 10;
+    const maxMemory = window.ShortTermMemory?.effectiveLimit(chat) ?? (parseInt(chat.settings.maxMemory) || 10);
     const recentHistory_RAW = chat.history.slice(-maxMemory);
     const filteredHistory = await filterHistoryWithDoNotSendRules(recentHistory_RAW, activeCharacterId);
     const recentHistoryWithUser = filteredHistory.map(msg => `${msg.role === 'user' ? userDisplayNameForAI : chat.name}: ${String(msg.content).substring(0, 30)}...`).join('\n');
@@ -836,9 +793,11 @@ ${recentHistoryWithUser}
       let geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messagesForApi);
 
 
+      const apiTrace = globalThis.ApiCallInspector?.step(null, "生成角色的音乐记录", { chat, path: '查手机 → 音乐记录' });
       const response = isGemini ?
-        await fetch(geminiConfig.url, geminiConfig.data) :
+        await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
         await fetch(`${proxyUrl}/v1/chat/completions`, {
+          apiTrace,
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -851,7 +810,7 @@ ${recentHistoryWithUser}
                 role: 'system',
                 content: systemPrompt
               }, ...messagesForApi],
-              temperature: state.globalSettings.apiTemperature || 1.0
+              temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 1.0
             };
             if (state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined) reqBody.top_p = state.globalSettings.apiTopP;
             if (state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens > 0) reqBody.max_tokens = state.globalSettings.apiMaxTokens;

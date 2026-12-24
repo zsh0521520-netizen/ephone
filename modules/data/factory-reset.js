@@ -38,6 +38,7 @@
         }
       }
 
+      await window.ApiCallInspector?.clearLocalData();
       await db.transaction('rw', db.tables, async () => {
         for (const table of db.tables) {
           await table.clear();

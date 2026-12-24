@@ -17,6 +17,7 @@ window.initFeatures = function(state, db) {
     // 所有按钮、弹窗、批量选择与歌曲添加能力保持不变。
     if (window.__initFeaturesReady) return;
     window.__initFeaturesReady = true;
+    window.SmsApp?.initialize().catch(error => console.warn('[信息初始化]', error.message));
 
 
 
@@ -107,7 +108,7 @@ window.initFeatures = function(state, db) {
       let failedNames = [];
 
 
-      const songDetailPromises = songDataList.map(songData => getPlayableSongDetails(songData));
+      const songDetailPromises = songDataList.map(songData => getPlayableSongDetails(songData, { useNeteaseAccount: true }));
       const fullSongObjects = await Promise.all(songDetailPromises);
 
       fullSongObjects.forEach((songObject, index) => {
@@ -149,6 +150,8 @@ window.initFeatures = function(state, db) {
     document.getElementById('close-music-account-btn')?.addEventListener('click', closeMusicAccountCenter);
     document.getElementById('netease-login-btn')?.addEventListener('click', startNeteaseQrLogin);
     document.getElementById('netease-logout-btn')?.addEventListener('click', logoutNeteaseMusic);
+    document.getElementById('netease-account-retry-btn')?.addEventListener('click', refreshNeteaseAccountView);
+    document.getElementById('netease-playlists-retry-btn')?.addEventListener('click', refreshNeteaseAccountView);
     document.getElementById('cancel-music-search-btn')?.addEventListener('click', () => {
       document.getElementById('music-search-results-modal').classList.remove('visible');
     });
@@ -410,73 +413,7 @@ window.initFeatures = function(state, db) {
     });
 
 
-    document.getElementById('regenerate-char-qq-btn')?.addEventListener('click', async () => {
-
-      showCustomAlert("正在执行...", "正在生成新的模拟聊天记录，并同时让角色思考如何与你继续对话...");
-
-      try {
-
-        await Promise.all([
-          handleGenerateSimulatedQQ(),
-          handleContinueRealConversationFromCPhone()
-        ]);
-
-        console.log("CPhone QQ模拟记录生成 和 主聊天推进 已同时完成。");
-
-      } catch (error) {
-        console.error("在同时执行两个函数时出错:", error);
-        await showCustomAlert("操作失败", `在执行组合操作时遇到错误: ${error.message}`);
-      }
-    });
-
-
-    document.getElementById('char-chat-list')?.addEventListener('click', (e) => {
-      const item = e.target.closest('.chat-list-item');
-      if (item && item.dataset.conversationIndex) {
-        const index = parseInt(item.dataset.conversationIndex);
-        if (!isNaN(index)) {
-
-          openCharSimulatedConversation(index);
-        }
-      }
-    });
-
-
-
-    document.getElementById('back-to-char-qq-list-btn')?.addEventListener('click', () => {
-      switchToCharScreen('char-qq-screen');
-    });
-
-
-
-    const charConversationMessages = document.getElementById('char-conversation-messages');
-
-
-    const cphoneScrollHandler = () => {
-
-      if (cphoneActiveConversationType !== 'private_user') {
-        return;
-      }
-
-
-      if (charConversationMessages.scrollTop < 1 && !isLoadingMoreCphoneMessages) {
-        const totalMessages = state.chats[activeCharacterId]?.history.length || 0;
-
-        if (totalMessages > cphoneRenderedCount) {
-
-          loadMoreMirroredMessages();
-        }
-      }
-    };
-
-
-    charConversationMessages.addEventListener('scroll', cphoneScrollHandler);
-
-
-
-    document.getElementById('char-simulated-send-btn')?.addEventListener('click', () => {
-      alert("这是模拟对话，无法发送消息哦~");
-    });
+    bindCPhoneQQEvents();
 
 
 
@@ -1147,8 +1084,7 @@ window.initFeatures = function(state, db) {
                   renderCharSimulatedQQ();
                   break;
                 case 'char-qq-conversation-screen':
-                  const convoIndex = document.querySelector('#char-chat-list .chat-list-item')?.dataset.conversationIndex || 0;
-                  openCharSimulatedConversation(parseInt(convoIndex));
+                  openCharSimulatedConversation();
                   break;
               }
             }
@@ -1648,23 +1584,6 @@ window.initFeatures = function(state, db) {
       });
     });
 
-    document.getElementById('time-zone-search-input')?.addEventListener('input', (e) => {
-      const searchTerm = e.target.value.toLowerCase();
-      const selects = [document.getElementById('time-zone-select'), document.getElementById('character-time-zone-select')].filter(Boolean);
-
-
-      for (const option of selects.flatMap(select => Array.from(select.options))) {
-        const optionText = option.textContent.toLowerCase();
-
-
-        if (!option.value || optionText.includes(searchTerm)) {
-          option.style.display = '';
-        } else {
-
-          option.style.display = 'none';
-        }
-      }
-    });
 
 
 
@@ -1905,10 +1824,7 @@ window.initFeatures = function(state, db) {
 
       renderBookLibrary(e.target.value);
     });
-    const debouncedUpdateReadingContext = debounce(updateReadingContextOnScroll, 300);
-
-
-    document.getElementById('reading-content')?.addEventListener('scroll', debouncedUpdateReadingContext);
+    document.getElementById('reading-content')?.addEventListener('scroll', updateReadingContextOnScroll, { passive: true });
     const tempSlider = document.getElementById('api-temperature-slider');
     const tempInput = document.getElementById('api-temperature-input');
     const topPSlider = document.getElementById('api-top-p-slider');
@@ -1955,6 +1871,7 @@ window.initFeatures = function(state, db) {
         }
     };
 
+    initConfigDisplay('api-temperature-enabled', 'api-temperature-config');
     if (topPEnabledCheckbox) {
         topPEnabledCheckbox.checked = !!state.globalSettings.apiTopPEnabled;
         initConfigDisplay('api-top-p-enabled', 'api-top-p-config');
@@ -2010,21 +1927,20 @@ window.initFeatures = function(state, db) {
 
 
     document.getElementById('manage-product-categories-btn')?.addEventListener('click', openProductCategoryManager);
-    document.getElementById('close-product-category-manager-btn')?.addEventListener('click', () => {
-      document.getElementById('product-category-manager-modal').classList.remove('visible');
-
-
-      openProductEditor(editingProductId);
+    document.getElementById('close-product-category-manager-btn')?.addEventListener('click', closeProductCategoryManager);
+    document.querySelectorAll('.shopping-form-modal [aria-describedby]').forEach(input => {
+      input.addEventListener('input', () => setShoppingFieldError(input, ''));
     });
     document.getElementById('add-new-product-category-btn')?.addEventListener('click', addNewProductCategory);
     document.getElementById('existing-product-categories-list')?.addEventListener('click', (e) => {
-      if (e.target.classList.contains('delete-group-btn')) {
-        deleteProductCategory(parseInt(e.target.dataset.id));
-      }
+      const deleteButton = e.target.closest('.delete-product-category-btn');
+      if (deleteButton) deleteProductCategory(Number(deleteButton.dataset.id));
     });
 
 
-    document.getElementById('add-product-variation-btn')?.addEventListener('click', () => addProductVariationInput());
+    document.getElementById('add-product-variation-btn')?.addEventListener('click', () => {
+      addProductVariationInput().querySelector('.variation-name-input').focus();
+    });
 
 
     document.getElementById('cancel-variation-selection-btn')?.addEventListener('click', () => {
@@ -2159,6 +2075,7 @@ window.initFeatures = function(state, db) {
     document.getElementById('openai-image-test-btn')?.addEventListener('click', testOpenAIImageGeneration);
 
     document.getElementById('google-imagen-fetch-models-btn')?.addEventListener('click', fetchGoogleImagenModels);
+    window.NovelAISettings?.init();
 
     document.getElementById('novelai-key-toggle')?.addEventListener('click', function () {
       const input = document.getElementById('novelai-api-key');
@@ -2192,8 +2109,8 @@ window.initFeatures = function(state, db) {
     });
 
 
-    document.getElementById('save-nai-settings-btn')?.addEventListener('click', () => {
-      saveNovelAISettings();
+    document.getElementById('save-nai-settings-btn')?.addEventListener('click', async () => {
+      try { await saveNovelAISettings(); } catch (error) { alert(error.message); return; }
       document.getElementById('novelai-settings-modal').style.display = 'none';
       alert('NovelAI设置已保存！');
     });
@@ -2408,6 +2325,7 @@ window.initFeatures = function(state, db) {
         return;
       }
       
+      const chat = state.chats[state.activeChatId];
       const narrationText = await showCustomPrompt(
         '输入旁白',
         '输入旁白内容，这将作为系统消息添加到对话中，角色会将其视为已发生的事实：',
@@ -2416,7 +2334,6 @@ window.initFeatures = function(state, db) {
       );
       
       if (narrationText && narrationText.trim()) {
-        const chat = state.chats[state.activeChatId];
         const narrationMessage = {
           role: 'system',
           type: 'narration',
@@ -2944,10 +2861,11 @@ ${qaContext}
       const timeoutId = setTimeout(() => truthGameState.abortController.abort(), 45000);
       try {
         const response = await fetch(`${proxyUrl}/v1/chat/completions`, {
+          apiTrace: globalThis.ApiCallInspector?.step(null, '生成其他群成员的围观评论', { path: '游戏 → 真心话', chat, objects: others.map(member => ({ id: member.id, name: member.groupNickname || member.originalName, type: '围观成员' })) }),
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
           body: JSON.stringify((() => {
-            let reqBody = { model: model, messages: [{ role: 'user', content: systemPrompt }], temperature: 0.8 };
+            let reqBody = { model: model, messages: [{ role: 'user', content: systemPrompt }], temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.8 };
             if (state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined) reqBody.top_p = state.globalSettings.apiTopP;
             if (state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens > 0) reqBody.max_tokens = state.globalSettings.apiMaxTokens;
             if (state.globalSettings.apiPresencePenaltyEnabled && state.globalSettings.apiPresencePenalty !== undefined) reqBody.presence_penalty = state.globalSettings.apiPresencePenalty;
@@ -3058,6 +2976,7 @@ ${qaContext}
 
       try {
         const response = await fetch(`${proxyUrl}/v1/chat/completions`, {
+          apiTrace: globalThis.ApiCallInspector?.step(null, '生成游戏聊天回复', { path: '游戏 → 真心话', chat }),
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -3067,7 +2986,7 @@ ${qaContext}
             let reqBody = {
               model: model,
               messages: conversationHistory,
-              temperature: 0.8
+              temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.8
             };
             if (state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined) reqBody.top_p = state.globalSettings.apiTopP;
             if (state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens > 0) reqBody.max_tokens = state.globalSettings.apiMaxTokens;
@@ -3267,7 +3186,7 @@ ${qaContext}
         return;
       }
 
-      const systemPrompt = buildTruthGamePrompt(chat, 'question');
+      const systemPrompt = await buildTruthGamePrompt(chat, 'question');
 
       // 创建AbortController用于中断请求
       truthGameState.abortController = new AbortController();
@@ -3275,6 +3194,7 @@ ${qaContext}
 
       try {
         const response = await fetch(`${proxyUrl}/v1/chat/completions`, {
+          apiTrace: globalThis.ApiCallInspector?.step(null, '生成真心话问题', { path: '游戏 → 真心话', chat }),
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -3283,7 +3203,7 @@ ${qaContext}
           body: JSON.stringify({
             model: model,
             messages: [{ role: 'user', content: systemPrompt }],
-            temperature: 0.8
+            temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.8
           }),
           signal: truthGameState.abortController.signal
         });
@@ -3370,7 +3290,7 @@ ${qaContext}
         return;
       }
 
-      const systemPrompt = buildTruthGamePrompt(chat, 'answer', question);
+      const systemPrompt = await buildTruthGamePrompt(chat, 'answer', question);
 
       // 创建AbortController用于中断请求
       truthGameState.abortController = new AbortController();
@@ -3378,6 +3298,7 @@ ${qaContext}
 
       try {
         const response = await fetch(`${proxyUrl}/v1/chat/completions`, {
+          apiTrace: globalThis.ApiCallInspector?.step(null, '回答真心话问题', { path: '游戏 → 真心话', chat }),
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -3386,7 +3307,7 @@ ${qaContext}
           body: JSON.stringify({
             model: model,
             messages: [{ role: 'user', content: systemPrompt }],
-            temperature: 0.8
+            temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.8
           }),
           signal: truthGameState.abortController.signal
         });
@@ -3459,25 +3380,14 @@ ${qaContext}
       }
     }
 
-    function buildTruthGamePrompt(chat, type, question = '') {
+    async function buildTruthGamePrompt(chat, type, question = '') {
       let prompt = '';
 
       const memoryText = getMemoryContextForPrompt(chat, { queryText: question });
       const longTermMemoryContext = memoryText ? `\n\n# 长期记忆 (你和用户之间已经确立的事实)\n${memoryText}` : '';
 
-      const summary3Hours = generateSummaryForTimeframe(chat, 3, 'hours');
-      const summary6Hours = generateSummaryForTimeframe(chat, 6, 'hours');
-      const summaryToday = generateSummaryForTimeframe(chat, 1, 'days');
-      const summary3Days = generateSummaryForTimeframe(chat, 3, 'days');
-
-      let shortTermMemoryContext = '';
-      if (summary3Hours || summary6Hours || summaryToday || summary3Days) {
-        shortTermMemoryContext = '\n\n# 短期记忆 (最近的对话回顾)\n';
-        if (summary3Hours) shortTermMemoryContext += summary3Hours;
-        if (summary6Hours) shortTermMemoryContext += summary6Hours;
-        if (summaryToday) shortTermMemoryContext += summaryToday;
-        if (summary3Days) shortTermMemoryContext += summary3Days;
-      }
+      const summary = (await getIntelligentSummaryLines(chat, [3, 6, 24, 72])).join('');
+      const shortTermMemoryContext = summary ? '\n\n# 短期记忆 (最近的对话回顾)\n' + summary : '';
 
       const worldBookContext = chat.worldBook && chat.worldBook.length > 0
         ? `\n\n# 世界观设定\n${chat.worldBook.slice(0, 5).map(e => `${e.keyword}: ${e.content}`).join('\n')}`
@@ -3640,6 +3550,8 @@ ${truthGameHistoryContext}
     let activeTruthGameMessageTimestamp = null;
 
     function showTruthGameMessageActions(timestamp) {
+      document.getElementById('delete-message-btn').style.display = 'none';
+      document.getElementById('erase-message-btn').style.display = 'none';
       activeTruthGameMessageTimestamp = timestamp;
       const message = truthGameState.messages.find(m => m.timestamp === timestamp);
 
@@ -3742,6 +3654,7 @@ ${truthGameHistoryContext}
             }
 
             const response = await fetch(`${proxyUrl}/v1/chat/completions`, {
+              apiTrace: globalThis.ApiCallInspector?.step(null, '翻译游戏发言', { path: '游戏 → 真心话', message }),
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
@@ -3754,7 +3667,7 @@ ${truthGameHistoryContext}
                     role: 'user',
                     content: `请将以下内容翻译成中文，只输出翻译结果，不要有任何解释：\n\n${textToSend}`
                   }],
-                  temperature: 0.3
+                  temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.3
                 };
                 if (state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined) reqBody.top_p = state.globalSettings.apiTopP;
                 if (state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens > 0) reqBody.max_tokens = state.globalSettings.apiMaxTokens;
@@ -3831,14 +3744,14 @@ ${truthGameHistoryContext}
           let prompt = '';
           if (previousMessage && previousMessage.role === 'user') {
             if (truthGameState.winner === 'ai') {
-              prompt = buildTruthGamePrompt(chat, 'question');
+              prompt = await buildTruthGamePrompt(chat, 'question');
             } else if (truthGameState.winner === 'user') {
-              prompt = buildTruthGamePrompt(chat, 'answer', previousMessage.content);
+              prompt = await buildTruthGamePrompt(chat, 'answer', previousMessage.content);
             } else {
-              prompt = buildTruthGamePrompt(chat, 'conversation');
+              prompt = await buildTruthGamePrompt(chat, 'conversation');
             }
           } else {
-            prompt = buildTruthGamePrompt(chat, 'conversation');
+            prompt = await buildTruthGamePrompt(chat, 'conversation');
           }
 
           // 创建AbortController用于中断请求
@@ -3847,6 +3760,7 @@ ${truthGameHistoryContext}
 
           try {
             const response = await fetch(`${proxyUrl}/v1/chat/completions`, {
+              apiTrace: globalThis.ApiCallInspector?.step(null, '生成游戏内对话', { path: '游戏 → 真心话', chat }),
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
@@ -3856,7 +3770,7 @@ ${truthGameHistoryContext}
                 let reqBody = {
                   model: model,
                   messages: [{ role: 'user', content: prompt }],
-                  temperature: 0.8
+                  temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.8
                 };
                 if (state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined) reqBody.top_p = state.globalSettings.apiTopP;
                 if (state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens > 0) reqBody.max_tokens = state.globalSettings.apiMaxTokens;
@@ -4689,6 +4603,7 @@ ${truthGameHistoryContext}
         formData.append('model', 'whisper-1');
 
         const response = await fetch(watchTogetherState.whisperUrl, {
+          apiTrace: globalThis.ApiCallInspector?.step(null, '把视频音频转成文字', { path: '一起看 → 视频语音识别' }),
           method: 'POST',
           headers: {
             'Authorization': `Bearer ${watchTogetherState.whisperKey}`
@@ -4940,7 +4855,7 @@ ${linkedContents}
         let linkedMemoryContext = '';
         const memoryCount = chat.settings.linkedMemoryCount || 10;
         if (chat.settings.linkedMemoryChatIds && chat.settings.linkedMemoryChatIds.length > 0) {
-          const idsToMount = chat.settings.linkedMemoryChatIds.filter(id => id !== watchTogetherState.chatId);
+          const idsToMount = (window.GroupMemory ? window.GroupMemory.mountIds(chat) : chat.settings.linkedMemoryChatIds.filter(id => id !== watchTogetherState.chatId));
 
           if (idsToMount.length > 0) {
             linkedMemoryContext += `\n# 参考记忆 (其他聊天的记忆)\n`;
@@ -5102,6 +5017,7 @@ ${linkedContents}
 
         // 调用API
         const apiResponse = await fetch(`${proxyUrl}/v1/chat/completions`, {
+          apiTrace: globalThis.ApiCallInspector?.step(null, '生成一起看的互动回复', { path: '一起看 → 视频互动', chat, message: watchTogetherState.messages.findLast(message => message.role === 'user') }),
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -5111,7 +5027,7 @@ ${linkedContents}
             let reqBody = {
               model: model,
               messages: messagesPayload,
-              temperature: state.globalSettings.apiTemperature || 0.8
+              temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.8
             };
             if (state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined) reqBody.top_p = state.globalSettings.apiTopP;
             if (state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens > 0) reqBody.max_tokens = state.globalSettings.apiMaxTokens;
@@ -5264,6 +5180,8 @@ ${linkedContents}
     let activeWatchTogetherMessageTimestamp = null;
 
     function showWatchTogetherMessageActions(timestamp) {
+      document.getElementById('delete-message-btn').style.display = 'none';
+      document.getElementById('erase-message-btn').style.display = 'none';
       activeWatchTogetherMessageTimestamp = timestamp;
       const message = watchTogetherState.messages.find(m => m.timestamp === timestamp);
       if (!message) return;
@@ -5763,6 +5681,7 @@ ${linkedContents}
       });
     }
     const ghSwitch = document.getElementById('github-enable-switch');
+    bindCloudBackupHistorySetting();
     if (ghSwitch) {
       ghSwitch.addEventListener('change', (e) => {
         document.getElementById('github-settings-details').style.display = e.target.checked ? 'block' : 'none';
@@ -6158,7 +6077,7 @@ ${linkedContents}
     /**
      * AI决定要画什么
      */
-    async function decideAiDrawing(retryCount = 0) {
+    async function decideAiDrawing(retryCount = 0, apiOperation) {
       if (retryCount > 2) {
         throw new Error("AI连续多次未能生成有效的绘画数据，请检查Prompt或API模型。");
       }
@@ -6194,6 +6113,9 @@ ${linkedContents}
 现在，请构思一个简单的物体，并生成它的绘画路径JSON。`;
 
       let messagesForApi;
+      const apiTrace = globalThis.ApiCallInspector?.step(apiOperation, '生成本轮画图内容', {
+        path: '游戏 → 你画我猜', chat, reason: retryCount ? '上一份画图数据解析失败' : undefined
+      });
       if (retryCount > 0) {
         messagesForApi = [{ role: 'user', content: `你上次的回复格式不正确，请严格遵守"格式铁律"，只返回一个纯粹的JSON对象，不要添加任何额外的文字。现在请重新生成。` }];
       } else {
@@ -6204,11 +6126,11 @@ ${linkedContents}
       let geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messagesForApi);
 
       const response = isGemini
-        ? await fetch(geminiConfig.url, geminiConfig.data)
-        : await fetch(`${proxyUrl}/v1/chat/completions`, {
+        ? await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace })
+        : await fetch(`${proxyUrl}/v1/chat/completions`, { apiTrace,
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-          body: JSON.stringify({ model, messages: [{ role: 'system', content: systemPrompt }, ...messagesForApi], temperature: 1.0, response_format: { "type": "json_object" } })
+          body: JSON.stringify({ model, messages: [{ role: 'system', content: systemPrompt }, ...messagesForApi], temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 1.0, response_format: { "type": "json_object" } })
         });
 
       if (!response.ok) throw new Error(`API 错误: ${response.statusText}`);
@@ -6224,7 +6146,7 @@ ${linkedContents}
       } catch (e) {
         console.error(`AI绘画数据解析失败 (第 ${retryCount + 1} 次尝试):`, e);
         console.error("AI原始返回内容:", aiResponseContent);
-        return decideAiDrawing(retryCount + 1);
+        return decideAiDrawing(retryCount + 1, apiTrace);
       }
     }
 
@@ -6277,6 +6199,7 @@ ${linkedContents}
       if (!drawGuessState.partnerId) return;
 
       const chat = state.chats[drawGuessState.partnerId];
+      const apiTrace = globalThis.ApiCallInspector?.step(null, '生成画题', { path: '游戏 → 你画我猜', chat, trigger: '手动取题' });
       const { proxyUrl, apiKey, model } = state.apiConfig;
       const userNickname = chat.settings.myNickname || '我';
 
@@ -6342,8 +6265,8 @@ ${linkedContents}
 
       try {
         const response = isGemini
-          ? await fetch(geminiConfig.url, geminiConfig.data)
-          : await fetch(`${proxyUrl}/v1/chat/completions`, {
+          ? await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace })
+          : await fetch(`${proxyUrl}/v1/chat/completions`, { apiTrace,
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
             body: JSON.stringify({ model, messages: [{ role: 'system', content: systemPrompt }, ...messagesForApi] })
@@ -6402,6 +6325,11 @@ ${linkedContents}
         if (!proxyUrl || !apiKey || !model) throw new Error('API未配置');
 
         const chat = state.chats[drawGuessState.partnerId];
+        const inspector = globalThis.ApiCallInspector;
+        const apiOperation = inspector?.step(null, null, { path: '游戏 → 你画我猜', chat });
+        const apiTrace = inspector?.step(apiOperation, isInitial ? '生成开场发言' : imageBase64 ? '根据画面猜题' : '生成本轮游戏回复');
+        const visionTrace = inspector?.step(apiOperation, '识别本轮画面');
+
         const userNickname = chat.settings.myNickname || '我';
 
         // 构建更完整的上下文信息
@@ -6431,7 +6359,7 @@ ${linkedContents}
           const linkedMemories = [];
           for (const linkedId of chat.settings.linkedChatIds) {
             const linkedChat = state.chats[linkedId];
-            if (linkedChat && linkedChat.history.length > 0) {
+            if (linkedChat && (!window.GroupMemory || window.GroupMemory.canMount(chat, linkedChat)) && linkedChat.history.length > 0) {
               const recentMessages = linkedChat.history.slice(-5).map(msg =>
                 `${msg.role === 'user' ? userNickname : linkedChat.name}: ${String(msg.content)}`
               ).join('\n');
@@ -6571,12 +6499,12 @@ ${finalInstruction}
               const mimeTypeMatch = imageBase64.match(/^data:(.*);base64/);
               if (mimeTypeMatch && base64Data) {
                 const vPayload = { contents: [{ parts: [{ text: visionPrompt }, { inline_data: { mime_type: mimeTypeMatch[1], data: base64Data } }] }] };
-                const vResp = await fetch(`${visionProxyUrl}/${visionModel}:generateContent?key=${visionApiKey}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(vPayload) });
+                const vResp = await fetch(`${visionProxyUrl}/${visionModel}:generateContent?key=${visionApiKey}`, { apiTrace: visionTrace, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(vPayload) });
                 if (vResp.ok) { const vData = await vResp.json(); imgDesc = getGeminiResponseText(vData) || ''; }
               }
             } else {
               const vPayload = { model: visionModel, messages: [{ role: 'user', content: [{ type: 'text', text: visionPrompt }, { type: 'image_url', image_url: { url: imageBase64 } }] }], max_tokens: 500 };
-              const vResp = await fetch(`${visionProxyUrl}/v1/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${visionApiKey}` }, body: JSON.stringify(vPayload) });
+              const vResp = await fetch(`${visionProxyUrl}/v1/chat/completions`, { apiTrace: visionTrace, method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${visionApiKey}` }, body: JSON.stringify(vPayload) });
               if (vResp.ok) { const vData = await vResp.json(); imgDesc = vData.choices?.[0]?.message?.content || ''; }
             }
             if (imgDesc) {
@@ -6592,8 +6520,8 @@ ${finalInstruction}
         let geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messagesForApi);
 
         const response = isGemini
-          ? await fetch(geminiConfig.url, geminiConfig.data)
-          : await fetch(`${proxyUrl}/v1/chat/completions`, {
+          ? await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace })
+          : await fetch(`${proxyUrl}/v1/chat/completions`, { apiTrace,
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
             body: JSON.stringify({ model, messages: [{ role: 'system', content: systemPrompt }, ...messagesForApi] })
@@ -7242,6 +7170,10 @@ ${finalInstruction}
     document.getElementById('todo-next-day-btn')?.addEventListener('click', () => changeTodoDate(1));
 
     document.getElementById('add-todo-btn')?.addEventListener('click', () => openTodoEditor(null));
+    document.getElementById('char-todo-generate')?.addEventListener('click', window.CharacterTodos.generateForSelectedDate);
+    for (const id of ['char-todo-manual', 'char-todo-auto', 'char-todo-source']) {
+      document.getElementById(id)?.addEventListener('change', window.CharacterTodos.updateSettingsVisibility);
+    }
 
     document.getElementById('cancel-todo-editor-btn')?.addEventListener('click', () => {
       document.getElementById('todo-editor-modal').classList.remove('visible');

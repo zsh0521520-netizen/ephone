@@ -7,19 +7,59 @@
                display: flex;
                justify-content: space-between;
                align-items: center;
+               gap: 8px;
            }
 
            .memory-archive-info {
                flex-grow: 1;
+               min-width: 0;
+               overflow-wrap: anywhere;
            }
 
+.memory-archive-preview-trigger {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    align-self: stretch;
+    gap: 8px;
+    min-width: 0;
+    min-height: 44px;
+    margin: -6px 0 -6px -6px;
+    padding: 6px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.memory-archive-preview-trigger::after {
+    content: '';
+    flex: none;
+    width: 6px;
+    height: 6px;
+    margin-inline: 0 3px;
+    border: solid var(--text-secondary);
+    border-width: 1.5px 1.5px 0 0;
+    transform: rotate(45deg);
+}
+
+.memory-archive-preview-trigger:is(:hover, :focus-visible) .memory-archive-name {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
            .memory-archive-name {
+               display: block;
                font-weight: 500;
                font-size: 15px;
                margin-bottom: 4px;
            }
 
            .memory-archive-date {
+               display: block;
                font-size: 12px;
                color: var(--text-secondary);
            }
@@ -27,6 +67,7 @@
            .memory-archive-actions {
                display: flex;
                gap: 8px;
+               flex-shrink: 0;
            }
 
            .memory-archive-btn {
@@ -35,6 +76,7 @@
                background-color: var(--secondary-bg);
                border-radius: 6px;
                cursor: pointer;
+               font: inherit;
                font-size: 13px;
                color: var(--text-primary);
            }
@@ -49,6 +91,299 @@
                color: #ff3b30;
                border-color: #ff3b30;
            }
+
+#batch-delete-memory-archives-btn,
+#memory-archive-delete-dialog {
+    --archive-danger: #b42318;
+}
+
+#phone-screen.dark-mode :is(#batch-delete-memory-archives-btn, #memory-archive-delete-dialog) {
+    --archive-danger: #ff8078;
+}
+
+#batch-delete-memory-archives-btn {
+    padding: 6px 0 6px 10px;
+    border: 0;
+    background: transparent;
+    color: var(--archive-danger);
+    cursor: pointer;
+    font: inherit;
+    font-size: 14px;
+}
+
+#memory-archive-delete-dialog,
+#memory-archive-preview-dialog {
+    --archive-date: #626268;
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    box-sizing: border-box;
+    width: min(420px, calc(100% - 32px));
+    max-width: none;
+    max-height: calc(100dvh - 32px);
+    padding: 0;
+    border: 1px solid var(--border-color);
+    border-radius: 16px;
+    background: var(--secondary-bg);
+    color: var(--text-primary);
+}
+
+#phone-screen.dark-mode :is(#memory-archive-delete-dialog, #memory-archive-preview-dialog) {
+    --archive-date: #a5a5aa;
+    color-scheme: dark;
+}
+
+:is(#memory-archive-delete-dialog, #memory-archive-preview-dialog) .memory-archive-date {
+    color: var(--archive-date);
+}
+
+#memory-archive-delete-dialog .memory-archive-name {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+:is(#memory-archive-delete-dialog, #memory-archive-preview-dialog)::backdrop {
+    background: rgb(0 0 0 / 42%);
+}
+
+#memory-archive-preview-dialog[open] {
+    display: flex;
+    flex-direction: column;
+    width: min(540px, calc(100% - 32px));
+    overflow: hidden;
+    font-family: inherit;
+}
+
+.memory-archive-preview-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: none;
+    gap: 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.memory-archive-preview-header > div {
+    min-width: 0;
+}
+
+.memory-archive-preview-header h2 {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    margin: 0 0 4px;
+    font-size: 18px;
+    font-weight: 600;
+}
+
+#memory-archive-preview-dialog button {
+    min-height: 44px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 14px;
+    white-space: nowrap;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+}
+
+#memory-archive-preview-dialog button:disabled {
+    color: var(--archive-date);
+    text-decoration: none;
+    cursor: default;
+}
+
+.memory-archive-preview-body {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 16px 12px;
+    font-size: 14px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.memory-archive-preview-body summary {
+    min-height: 44px;
+    box-sizing: border-box;
+    padding: 11px 0;
+    border-bottom: 1px solid var(--border-color);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.memory-archive-preview-body h3 {
+    margin: 14px 0 6px;
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.memory-archive-preview-body dl,
+.memory-archive-preview-body dd,
+.memory-archive-preview-history {
+    margin: 0;
+}
+
+.memory-archive-preview-body dl > div,
+.memory-archive-preview-history > li {
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.memory-archive-preview-body dt,
+.memory-archive-preview-pagination,
+.memory-archive-preview-history header {
+    color: var(--archive-date);
+    font-size: 12px;
+}
+
+.memory-archive-preview-pagination:not([hidden]),
+.memory-archive-preview-history header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 4px 8px;
+}
+
+.memory-archive-preview-history {
+    padding: 0;
+    list-style: none;
+}
+
+.memory-archive-preview-body dd,
+.memory-archive-preview-history p {
+    margin: 4px 0 0;
+    white-space: pre-wrap;
+}
+
+.memory-archive-preview-body img {
+    display: block;
+    max-width: min(100%, 360px);
+    max-height: 240px;
+    border-radius: 8px;
+    object-fit: contain;
+}
+
+.memory-archive-preview-body dd img {
+    width: 44px;
+    height: 44px;
+    object-fit: cover;
+}
+
+.memory-archive-preview-history img {
+    margin-top: 6px;
+}
+
+#memory-archive-delete-title {
+    margin: 0;
+    padding: 18px 16px 12px;
+    font-size: 18px;
+    font-weight: 600;
+}
+
+.memory-archive-selection-toolbar,
+.memory-archive-select-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    box-sizing: border-box;
+}
+
+.memory-archive-selection-toolbar {
+    justify-content: space-between;
+    margin: 0 16px;
+}
+
+.memory-archive-selection-toolbar label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: inherit;
+    cursor: pointer;
+}
+
+#memory-archive-selection-count {
+    font-size: 13px;
+}
+
+#memory-archive-delete-list {
+    max-height: min(46dvh, 360px);
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    padding: 0 16px;
+}
+
+.memory-archive-select-row {
+    padding-block: 8px;
+    border-top: 1px solid var(--border-color);
+    cursor: pointer;
+}
+
+#memory-archive-delete-dialog input[type="checkbox"] {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    accent-color: var(--accent-color);
+    cursor: pointer;
+}
+
+#memory-archive-delete-confirmation,
+#memory-archive-delete-error {
+    margin: 0;
+    padding: 4px 16px 16px;
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+#memory-archive-delete-error {
+    color: var(--archive-danger);
+}
+
+.memory-archive-dialog-actions {
+    display: flex;
+    border-top: 1px solid var(--border-color);
+}
+
+.memory-archive-dialog-actions button {
+    flex: 1;
+    min-height: 46px;
+    padding: 8px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    font-size: 15px;
+}
+
+.memory-archive-dialog-actions .delete {
+    border-inline-start: 1px solid var(--border-color);
+    color: var(--archive-danger);
+    font-weight: 600;
+}
+
+.memory-archive-dialog-actions button:disabled {
+    opacity: .45;
+    cursor: default;
+}
+
+.memory-archive-dialog-actions button:focus-visible {
+    outline: 2px solid var(--accent-color);
+    outline-offset: -4px;
+    border-radius: 8px;
+}
 
            #chat-messages[data-theme="blue_green"] .message-bubble.user .content {
                background-color: #d1ecf1;

@@ -890,7 +890,7 @@
                 btn.textContent = `生成中... (${i + 1}/${genCount})`;
                 console.log(`开始生成第 ${i + 1} 个角色`);
                 
-                const character = await generateCharacterWithApi(prompt);
+                const character = await generateCharacterWithApi(prompt, characterName);
                 generatedCharacters.push(character);
                 
                 // 保存到历史记录
@@ -976,7 +976,7 @@
     }
 
     // 调用API生成角色（使用和script.js相同的方式）
-    async function generateCharacterWithApi(prompt) {
+    async function generateCharacterWithApi(prompt, characterName) {
         // 获取API配置
         const apiConfig = await getApiConfig();
         if (!apiConfig) {
@@ -1007,6 +1007,7 @@
         let isGemini = proxyUrl.includes('generativelanguage');
         let response;
 
+        const apiTrace = globalThis.ApiCallInspector?.step(null, "生成角色资料", { path: "角色 → 角色生成器", target: characterName ? { name: characterName, type: '角色名称' } : undefined });
         if (isGemini) {
             // Gemini格式
             const payload = {
@@ -1017,12 +1018,13 @@
                 }],
                 generationConfig: {
                     maxOutputTokens: 8000,
-                    temperature: 0.8
+                    temperature: window.state?.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.8
                 }
             };
             console.log('使用Gemini格式，请求体:', JSON.stringify(payload, null, 2));
             
             response = await fetch(`${proxyUrl}/${model}:generateContent?key=${apiKey}`, {
+                apiTrace,
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json'
@@ -1037,12 +1039,13 @@
                     role: 'user',
                     content: prompt
                 }],
-                temperature: 0.8,
+                temperature: window.state?.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.8,
                 max_tokens: 8000
             };
             console.log('使用OpenAI格式，请求体:', JSON.stringify(payload, null, 2));
             
             response = await fetch(`${proxyUrl}/v1/chat/completions`, {
+                apiTrace,
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',

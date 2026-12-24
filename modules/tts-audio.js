@@ -157,13 +157,17 @@
     isTtsPlaying = true;
     const item = ttsQueue.shift(), generation = callTtsGeneration;
     currentCallTtsItem = item;
+    const inspector = globalThis.ApiCallInspector;
+    const apiOperation = inspector?.step(null, '朗读通话回复', {
+      path: '聊天 → 通话朗读', chat: item.chat, message: { timestamp: item.timestamp, role: 'assistant' }
+    });
     const controller = new AbortController(); callTtsAbortController = controller;
     try {
       const parts = window.ttsProvider.segments(item.text, item.chat, item.config);
       const playPart = async index => {
         if (generation !== callTtsGeneration || controller.signal.aborted) return;
         const part = parts[index];
-        const blob = await window.ttsProvider.generate({ ...item.config, language: part.language }, part.text, controller.signal);
+        const blob = await window.ttsProvider.generate({ ...item.config, language: part.language, apiTrace: inspector?.step(apiOperation, null, { target: { id: index + 1, type: '朗读分段' } }) }, part.text, controller.signal);
         if (generation !== callTtsGeneration || controller.signal.aborted) return;
         revokeCallTtsUrl(); currentCallTtsObjectUrl = URL.createObjectURL(blob);
         const player = document.getElementById('call-tts-audio-player');
@@ -175,7 +179,7 @@
           else { if (callTtsAbortController === controller) callTtsAbortController = null; processNextTts(); }
         };
         player.onended = next;
-        player.onerror = item.config.provider === 'elevenlabs'
+        player.onerror = item.config.provider !== 'minimax'
           ? () => fail(new Error('浏览器无法播放返回的音频，请检查音色、模型或接口地址')) : next;
         await player.play();
       };
@@ -183,7 +187,7 @@
         if (error.name === 'AbortError' || generation !== callTtsGeneration) return;
         revokeCallTtsUrl();
         console.error('TTS生成或播放失败:', error);
-        if (item.config.provider === 'elevenlabs') {
+        if (item.config.provider !== 'minimax') {
           stopTtsQueue();
           reportTtsError('通话朗读已停止', error);
         } else { processNextTts(); }
@@ -193,7 +197,7 @@
     } catch (error) {
       if (error.name !== 'AbortError' && generation === callTtsGeneration) {
         revokeCallTtsUrl();
-        if (item.config.provider === 'elevenlabs') { stopTtsQueue(); reportTtsError('通话朗读已停止', error); }
+        if (item.config.provider !== 'minimax') { stopTtsQueue(); reportTtsError('通话朗读已停止', error); }
         else { console.error('TTS生成失败:', error); processNextTts(); }
       }
     }
@@ -206,9 +210,11 @@
     const config = window.ttsProvider.resolve(chat, { voiceId, context: 'call' });
     // Preserve the original MiniMax silent skip for incomplete configuration.
     if (config.provider === 'minimax' && (!config.apiKey || !config.groupId || !config.voiceId)) return;
-    const cleanText = window.ttsProvider.cleanText(text, chat, 'call');
-    if (!cleanText) return;
-    ttsQueue.push({ text: cleanText, config, chatId, timestamp, chat: { ...chat, settings: { ...chat.settings,
+    // Keep translations until segments() selects the read mode, then clean once.
+    const rawText = String(text || '').trim();
+    if (!rawText) return;
+    // 朗读只需要语言与动作过滤设置，不能把整份历史和记忆留在播放队列中。
+    ttsQueue.push({ text: rawText, config, chatId, timestamp, chat: { id: chat.id, name: chat.name, originalName: chat.originalName, settings: { ...chat.settings,
       languagePolicy: chat.settings.languagePolicy ? JSON.parse(JSON.stringify(chat.settings.languagePolicy)) : undefined },
       videoOptimization: { ...(chat.videoOptimization || {}) } } });
     if (!isTtsPlaying) processNextTts();
@@ -276,7 +282,7 @@
     const fallback = service === 'minimax' && (!body.dataset.ttsProvider || body.dataset.ttsProvider === service)
       ? body.dataset.voiceId : '';
     const config = window.ttsProvider.resolve(chat, { voiceId: fallback });
-    const raw = decodeURIComponent(service === 'elevenlabs' && body.dataset.originalContent
+    const raw = decodeURIComponent(service !== 'minimax' && body.dataset.originalContent
       ? body.dataset.originalContent : body.dataset.text || '');
     const parts = window.ttsProvider.segments(raw, chat, config);
     if (!parts.length) throw new Error('没有可朗读的文本');
@@ -369,7 +375,7 @@
       const request = saved.length ? null : messageTtsRequest(bodyElement, chat);
       const text = request?.text || decodeURIComponent(bodyElement.dataset.text || '');
       const voiceId = request?.voiceId || '', blobs = [];
-      if (request?.config.provider === 'elevenlabs' && request.config.streaming && request.parts.length === 1) {
+      if (request && request.config.provider !== 'minimax' && request.config.streaming && request.parts.length === 1) {
         player.dataset.currentText = text; player.dataset.currentVoiceId = voiceId; player.dataset.currentMessageKey = messageKey;
         chatTtsStream = openTtsStream(player, () => generation === chatTtsGeneration && !controller.signal.aborted,
           () => { currentTtsMessageKey = ''; revokeChatTtsUrl(); }, button);
@@ -380,7 +386,8 @@
         let settle;
         pending = { messageKey, cacheKey: request.cacheKey, promise: new Promise(resolve => { settle = resolve; }), resolve: value => settle(value) };
         pendingChatTtsAudio = pending;
-        for (const part of request.parts) blobs.push(await window.ttsProvider.generate({ ...request.config, language: part.language }, part.text, controller.signal,
+        const apiTrace = globalThis.ApiCallInspector?.step(null, '朗读这条聊天消息', { path: '聊天 → 消息朗读', chat, message });
+        for (const part of request.parts) blobs.push(await window.ttsProvider.generate({ ...request.config, language: part.language, apiTrace }, part.text, controller.signal,
           chatTtsStream ? chunk => { if (generation === chatTtsGeneration) chatTtsStream?.push(chunk); } : undefined));
         pending.resolve(blobs);
         if (pendingChatTtsAudio === pending) pendingChatTtsAudio = null;
@@ -460,8 +467,9 @@
           blobs = currentChatTtsResult.blobs;
         } else {
           loading = showToast('正在获取音频；未缓存时会产生 API 用量', 'loading');
+          const apiTrace = globalThis.ApiCallInspector?.step(null, '为下载生成语音', { path: '聊天 → 语音消息', chat, message });
           // Each download attaches independently to shared work before playback can cancel it.
-          for (const part of request.parts) blobs.push(await window.ttsProvider.generate({ ...request.config, language: part.language }, part.text));
+          for (const part of request.parts) blobs.push(await window.ttsProvider.generate({ ...request.config, language: part.language, apiTrace }, part.text));
         }
       }
       if (blobs.some(blob => !blob.size)) throw new Error('音频文件为空');
@@ -493,9 +501,10 @@
       const body = document.querySelector(`.message-bubble[data-timestamp="${timestamp}"] .voice-message-body`);
       if (!body || state.activeChatId !== chatId) return;
       const request = messageTtsRequest(body, chat), blobs = [];
+      const apiTrace = globalThis.ApiCallInspector?.step(null, '重新生成这条语音', { path: '聊天 → 语音消息', chat, message });
       stopChatMessageTtsOnly(); toast = showToast('正在重新生成语音', 'loading');
       for (const part of request.parts) {
-        const config = { ...request.config, language: part.language };
+        const config = { ...request.config, language: part.language, apiTrace };
         const partKey = window.ttsProvider.cacheKey(config, part.text);
         state.ttsCache.delete(partKey);
         blobs.push(await window.ttsProvider.generate(config, part.text));

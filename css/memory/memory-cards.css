@@ -1,0 +1,151 @@
+#memories-list {
+    padding: 15px;
+    gap: 15px;
+}
+
+#memories-list.memories-dialog-list {
+    align-items: center;
+    padding: 28px 20px calc(48px + var(--safe-bottom, 0px));
+    gap: 32px;
+}
+
+.memory-dialog-card {
+    --memory-dialog-surface: color-mix(in srgb, var(--secondary-bg) 45%, var(--primary-bg));
+    --memory-dialog-border: color-mix(in srgb, var(--border-color) 75%, var(--text-secondary));
+    --memory-dialog-caption: color-mix(in srgb, var(--text-secondary) 72%, var(--text-primary));
+    position: relative;
+    box-sizing: border-box;
+    width: min(100%, 326px);
+    flex-shrink: 0;
+    padding: 7px 9px 10px;
+    border: 1px solid var(--memory-dialog-border);
+    border-radius: 9px;
+    background: var(--memory-dialog-surface);
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+}
+
+.memory-dialog-card::after {
+    content: '';
+    position: absolute;
+    right: 43px;
+    bottom: -10px;
+    width: 10px;
+    height: 11px;
+    background: linear-gradient(48deg, var(--memory-dialog-border) 47%, var(--memory-dialog-surface) 53%);
+    border-right: 1px solid var(--memory-dialog-border);
+    clip-path: polygon(0 0, 100% 0, 100% 100%);
+    pointer-events: none;
+}
+
+.memory-dialog-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-left: 3px;
+    margin-bottom: 4px;
+    color: var(--memory-dialog-caption);
+    font-size: 12.5px;
+    letter-spacing: 0.3px;
+}
+
+.memory-dialog-content {
+    box-sizing: border-box;
+    min-height: 92px;
+    padding: 10px 12px 12px;
+    border: 1px solid var(--border-color);
+    background: var(--secondary-bg);
+    font-size: 13.5px;
+    line-height: 1.62;
+}
+
+.memory-dialog-title {
+    font-weight: 600;
+}
+
+.memory-dialog-text {
+    white-space: pre-wrap;
+}
+
+.memory-dialog-text .timer {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+}
+
+.memory-dialog-diary-preview {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+}
+
+.memory-dialog-date {
+    margin-top: 10px;
+    color: var(--memory-dialog-caption);
+    font-size: 11.5px;
+}
+
+.memory-dialog-footer {
+    display: flex;
+    justify-content: flex-end;
+    padding: 8px 12px 0 0;
+}
+
+.memory-dialog-card button {
+    font-family: inherit;
+    color: inherit;
+    cursor: pointer;
+}
+
+.memory-dialog-card button:focus-visible {
+    outline: 2px solid var(--accent-color);
+    outline-offset: 2px;
+}
+
+.memory-dialog-delete {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    min-height: 28px;
+    margin-right: -6px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+.memory-dialog-delete span {
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    width: 19px;
+    height: 19px;
+    border: 1px solid var(--memory-dialog-border);
+    border-radius: 3px;
+    font-size: 15px;
+    line-height: 1;
+}
+
+.memory-dialog-details {
+    min-width: 72px;
+    min-height: 30px;
+    padding: 2px 10px;
+    border: 1px solid var(--memory-dialog-border);
+    border-radius: 4px;
+    background: transparent;
+    font-size: 12px;
+}
+
+.memory-dialog-delete:active span,
+.memory-dialog-details:active {
+    background: var(--secondary-bg);
+}
+
+#custom-modal:has(.memory-dialog-detail-body) {
+    max-width: calc(100% - 32px);
+    overflow-wrap: anywhere;
+}
+
+.memory-dialog-detail-body {
+    color: var(--text-primary);
+}

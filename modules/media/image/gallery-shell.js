@@ -21,13 +21,17 @@
     const imgElement = bubble ? bubble.querySelector('.realimag-image') : null;
     if (imgElement) imgElement.style.opacity = '0.5';
     try {
+      const apiTrace = globalThis.ApiCallInspector?.step(null, '重新生成这条消息的图片', { path: '聊天 → 生图', chat, message });
       let generatedData;
-      if (message.type === 'googleimag') {
-        generatedData = await generateGoogleImagenFromPrompt(originalPrompt);
+      if (message.imageReference) {
+        const {mode, recipient} = message.imageReference;
+        generatedData = await window.CharacterImageReferences.generate(chat.id, message.type, mode, originalPrompt, recipient, apiTrace);
+      } else if (message.type === 'googleimag') {
+        generatedData = await generateGoogleImagenFromPrompt(originalPrompt, apiTrace);
       } else if (message.type === 'openaiimag') {
-        generatedData = await generateOpenAIImageFromPrompt(originalPrompt);
+        generatedData = await generateOpenAIImageFromPrompt(originalPrompt, [], apiTrace);
       } else {
-        generatedData = await generateNaiImageFromPrompt(originalPrompt, chat.id);
+        generatedData = await generateNaiImageFromPrompt(originalPrompt, chat.id, undefined, apiTrace);
       }
       message.imageUrl = generatedData.imageUrl;
       message.fullPrompt = generatedData.fullPrompt;

@@ -229,11 +229,7 @@ async function handleVectorResetTimestamp(chat) {
 
   const confirmed = await showCustomConfirm('确认重置', message);
   if (confirmed) {
-    vm.settings.lastExtractedMsgIndex = -1;
-    vm.settings.lastExtractedSourceKey = '';
-    vm.settings.extractionProgressError = '';
-    vm.settings.autoExtractionBlocked = false;
-    vm.settings.autoExtractionPending = false;
+    resetVectorExtractionProgress(vm);
     if (vm.extractionTask) vm.extractionTask.status = 'cancelled';
     await db.chats.put(chat);
     showToast('已重置进度，下次将重新提取', 'success');
@@ -289,6 +285,7 @@ async function handleVectorDateRestore(chat) {
 async function triggerVectorMemorySummary(chatId, force = false) {
   const chat = state.chats[chatId];
   if (!chat || !window.vectorMemoryManager) return;
+  if (window.GroupMemory?.independent(chat)) return force ? window.GroupMemory.summarize(chat) : window.GroupMemory.auto(chat);
   try {
     const vm = window.vectorMemoryManager.getVariableMemory(chat);
     const lastIdx = vm.settings.lastExtractedMsgIndex !== undefined ? vm.settings.lastExtractedMsgIndex : -1;
@@ -400,7 +397,7 @@ function loadMoreMemories() {
       item.className = 'favorite-item-card';
       item.style.cursor = 'default';
 
-      const date = new Date(memory.timestamp);
+      const date = new Date(memory.storyTime ?? memory.timestamp);
       const dateString = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
       const avatarUrl = memory.authorAvatar || defaultAvatar;
 
@@ -484,6 +481,7 @@ async function handleAddManualMemory() {
     const addedMemory = {
       content: content.trim(),
       timestamp: Date.now(),
+      ...window.StoryTime?.stamp(targetChatForMemory),
       source: 'manual'
     };
     targetChatForMemory.longTermMemory.push(addedMemory);
@@ -503,6 +501,7 @@ async function handleEditMemory(authorChatId, memoryTimestamp, normalMemoryId = 
   const memory = authorChat.longTermMemory[memoryIndex];
   const newContent = await showCustomPrompt('编辑记忆', '请修改记忆要点：', memory.content, 'textarea');
   if (newContent && newContent.trim()) {
+    if (memory.content !== newContent.trim()) memory.bodyEdited = true;
     memory.content = newContent.trim();
     await db.chats.put(authorChat);
     renderLongTermMemoryList();

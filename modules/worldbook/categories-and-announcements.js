@@ -112,7 +112,7 @@
       const systemMessage = {
         role: 'system',
         type: 'pat_message',
-        content: `${myNickname} 发布了一条新公告`,
+        content: `${window.RemarkNames.participantNames(chat).user}发布了一条新公告`,
         timestamp: Date.now()
       };
       chat.history.push(systemMessage);

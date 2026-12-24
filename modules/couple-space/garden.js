@@ -62,6 +62,7 @@ function applyCoupleSpaceGardenReward(data) {
           wallet.balance += amount;
           await db.userWallet.put(wallet);
           await db.userTransactions.add({
+            ...window.StoryTime?.transaction(data.charId),
             timestamp: Date.now(),
             type: 'income',
             amount,
@@ -388,7 +389,7 @@ async function handleCoupleSpaceGardenHeartRequest(data) {
   const chat = state.chats[data.charId];
   if (!chat) return;
   try {
-    const ctx = buildDiaryAiContext(chat);
+    const ctx = await buildDiaryAiContext(chat);
     const { proxyUrl, apiKey, model } = getCoupleSpaceApiConfig();
     if (!proxyUrl || !model) return;
     const prompt = `你是"${ctx.charName}"。你的伴侣"${ctx.myNickname}"给你们的情侣树浇了水，写了："${data.waterContent || ''}"，并点了爱心。
@@ -396,14 +397,16 @@ async function handleCoupleSpaceGardenHeartRequest(data) {
 请只回答 "yes" 或 "no"，不要其他内容。`;
     const isGemini = proxyUrl === GEMINI_API_URL;
     let response;
+    const apiTrace = globalThis.ApiCallInspector?.step(null, "生成点赞留言", { path: "情侣空间 → 花园", chat, trigger: data?.isAuto ? '自动任务' : undefined, target: { id: data?.waterId, type: "浇水记录" } });
     if (isGemini) {
       const geminiConfig = toGeminiRequestData(model, apiKey, prompt, [{ role: 'user', content: '你要点爱心吗？' }]);
-      response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, geminiConfig.data);
+      response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, { ...geminiConfig.data, apiTrace });
     } else {
       response = await fetchCoupleSpaceWithTimeout(`${proxyUrl}/v1/chat/completions`, {
+        apiTrace,
         method: 'POST',
         headers: getCoupleSpaceRequestHeaders(apiKey),
-        body: JSON.stringify({ model, messages: [{ role: 'system', content: prompt }, { role: 'user', content: '你要点爱心吗？' }], temperature: 0.7 })
+        body: JSON.stringify({ model, messages: [{ role: 'system', content: prompt }, { role: 'user', content: '你要点爱心吗？' }], temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.7 })
       });
     }
     if (!response.ok) return;
@@ -422,7 +425,7 @@ async function handleCoupleSpaceGardenHeartRequest(data) {
 async function generateCoupleSpaceGardenAi(chat, data) {
   const { proxyUrl, apiKey, model } = getCoupleSpaceApiConfig();
   if (!proxyUrl || !model) throw new Error('API未配置');
-  const ctx = buildDiaryAiContext(chat);
+  const ctx = await buildDiaryAiContext(chat);
   const gardenSettings = data.gardenSettings || {};
   const maxCharVisible = gardenSettings.visibleCharWaters ?? 10;
   const maxUserVisible = gardenSettings.visibleUserWaters ?? 10;
@@ -511,14 +514,16 @@ ${ctx.currentTime}
   const messages = [{ role: 'user', content: '请给树浇水吧。' }];
   const isGemini = proxyUrl === GEMINI_API_URL;
   let response;
+  const apiTrace = globalThis.ApiCallInspector?.step(null, "生成花园活动", { path: "情侣空间 → 花园", chat, trigger: data?.isAuto ? '自动任务' : undefined, target: { id: data?.waterId, type: "浇水记录" } });
   if (isGemini) {
     const geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messages);
-    response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, geminiConfig.data);
+    response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, { ...geminiConfig.data, apiTrace });
   } else {
     response = await fetchCoupleSpaceWithTimeout(`${proxyUrl}/v1/chat/completions`, {
+      apiTrace,
       method: 'POST',
       headers: getCoupleSpaceRequestHeaders(apiKey),
-      body: JSON.stringify({ model, messages: [{ role: 'system', content: systemPrompt }, ...messages], temperature: state.globalSettings.apiTemperature || 0.8, top_p: state.globalSettings.apiTopP !== undefined ? state.globalSettings.apiTopP : 1.0, presence_penalty: state.globalSettings.apiPresencePenalty !== undefined ? state.globalSettings.apiPresencePenalty : 0.0, frequency_penalty: state.globalSettings.apiFrequencyPenalty !== undefined ? state.globalSettings.apiFrequencyPenalty : 0.0 })
+      body: JSON.stringify({ model, messages: [{ role: 'system', content: systemPrompt }, ...messages], temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.8, top_p: state.globalSettings.apiTopP !== undefined ? state.globalSettings.apiTopP : 1.0, presence_penalty: state.globalSettings.apiPresencePenalty !== undefined ? state.globalSettings.apiPresencePenalty : 0.0, frequency_penalty: state.globalSettings.apiFrequencyPenalty !== undefined ? state.globalSettings.apiFrequencyPenalty : 0.0 })
     });
   }
   if (!response.ok) throw new Error('API请求失败: ' + response.status);
@@ -530,7 +535,7 @@ ${ctx.currentTime}
 async function generateCoupleSpaceGardenComment(chat, data) {
   const { proxyUrl, apiKey, model } = getCoupleSpaceApiConfig();
   if (!proxyUrl || !model) throw new Error('API未配置');
-  const ctx = buildDiaryAiContext(chat);
+  const ctx = await buildDiaryAiContext(chat);
   const systemPrompt = `# 你的任务
 你是"${ctx.charName}"。"${ctx.myNickname}"给你们的情侣树浇了水，写了一段话，请你评论。
 
@@ -558,14 +563,16 @@ ${ctx.currentTime}
   const messages = [{ role: 'user', content: '请评论这条浇水记录。' }];
   const isGemini = proxyUrl === GEMINI_API_URL;
   let response;
+  const apiTrace = globalThis.ApiCallInspector?.step(null, "评论浇水记录", { path: "情侣空间 → 花园", chat, trigger: data?.isAuto ? '自动任务' : undefined, target: { id: data?.waterId, type: "浇水记录" } });
   if (isGemini) {
     const geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messages);
-    response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, geminiConfig.data);
+    response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, { ...geminiConfig.data, apiTrace });
   } else {
     response = await fetchCoupleSpaceWithTimeout(`${proxyUrl}/v1/chat/completions`, {
+      apiTrace,
       method: 'POST',
       headers: getCoupleSpaceRequestHeaders(apiKey),
-      body: JSON.stringify({ model, messages: [{ role: 'system', content: systemPrompt }, ...messages], temperature: state.globalSettings.apiTemperature || 0.8, top_p: state.globalSettings.apiTopP !== undefined ? state.globalSettings.apiTopP : 1.0, presence_penalty: state.globalSettings.apiPresencePenalty !== undefined ? state.globalSettings.apiPresencePenalty : 0.0, frequency_penalty: state.globalSettings.apiFrequencyPenalty !== undefined ? state.globalSettings.apiFrequencyPenalty : 0.0 })
+      body: JSON.stringify({ model, messages: [{ role: 'system', content: systemPrompt }, ...messages], temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.8, top_p: state.globalSettings.apiTopP !== undefined ? state.globalSettings.apiTopP : 1.0, presence_penalty: state.globalSettings.apiPresencePenalty !== undefined ? state.globalSettings.apiPresencePenalty : 0.0, frequency_penalty: state.globalSettings.apiFrequencyPenalty !== undefined ? state.globalSettings.apiFrequencyPenalty : 0.0 })
     });
   }
   if (!response.ok) throw new Error('API请求失败: ' + response.status);
@@ -620,12 +627,12 @@ async function triggerAutoGardenWater(charId, isTimer = false) {
       treeStatus: ''
     });
     gardenData.charId = charId;
-    const reward = calculateCoupleSpaceGardenReward(gardenData);
+    const reward = calculateCoupleSpaceGardenReward(gardenData,window.StoryTime?.now(charId));
     const newWater = {
-      id: 'water_auto_' + charId + '_' + getCoupleSpaceLocalDateKey(),
+      id: 'water_auto_' + charId + '_' + getCoupleSpaceLocalDateKey(window.StoryTime?.now(charId)),
       content: result.content,
       author: 'char',
-      createdAt: Date.now(),
+      createdAt: +(window.StoryTime?.now(charId) || new Date()), realDates:{ createdAt:Date.now() },
       coinsEarned: reward.amount,
       specialDate: reward.special,
       rewardTransactionId: '',

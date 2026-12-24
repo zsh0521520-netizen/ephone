@@ -4,7 +4,7 @@
 // 包含：applyCPhoneWallpaper, applyMyPhoneWallpaper, applyCPhoneAppIcons, applyMyPhoneAppIconsGlobal,
 //       renderCPhoneIconSettings, renderMyPhoneIconSettings, applyAppIcons, renderIconSettings,
 //       applyPhoneFrame, applyDetachStatusBarMode, applyMinimalChatUI, applyTrueFullscreen,
-//       applyTheme, toggleTheme, applyScopedCss, applyGlobalCss, applyWidgetData,
+//       applyTheme, applyScopedCss, applyGlobalCss, applyWidgetData,
 //       applyStatusBarVisibility, importAppearanceSettings, exportAppearanceSettings
 
   function applyCPhoneWallpaper() {
@@ -161,7 +161,11 @@
     for (const iconId in state.globalSettings.appIcons) {
       const imgElement = document.getElementById(`icon-img-${iconId}`);
       if (imgElement) {
-        imgElement.src = state.globalSettings.appIcons[iconId];
+        const savedIcon = state.globalSettings.appIcons[iconId];
+        // 旧版会把 MCP 的默认图标保存在外观设置中。
+        imgElement.src = iconId === 'mcp' && savedIcon === DEFAULT_APP_ICONS.mcp
+          ? imgElement.dataset.defaultSrc
+          : savedIcon;
       }
     }
   }
@@ -199,6 +203,7 @@
       'myphone': 'Myphone',
       'draw-guess': '你画我猜',
       'char-generator': '角色生成',
+      'wechat-connect': '微信连接',
       'online-app': '联机',
       'forum': '论坛',
       'new-world': '情侣空间',
@@ -272,56 +277,104 @@
   }
 
 
-  function applyTheme(theme) {
-    const phoneScreen = document.getElementById('phone-screen');
-    const toggleSwitch = document.getElementById('theme-toggle-switch');
+  function applyTheme(theme, options) {
+    window.EPhoneNight.apply(theme, options);
+  }
 
-    const isDark = theme === 'dark';
+  function getAppearanceVariables(chat = state.chats?.[state.activeChatId]) {
+    const settings = chat?.settings || {};
+    const user = state.qzoneSettings || {};
+    const fallbackAvatar = typeof defaultAvatar === 'string' ? defaultAvatar : '';
+    return {
+      char_name: chat ? (chat.originalName || chat.name || '') : '',
+      char_remark: chat?.name || '',
+      user_name: user.nickname || '用户',
+      user_nickname: settings.myNickname || '我',
+      char_avatar: (chat?.isGroup ? settings.groupAvatar : settings.aiAvatar) || fallbackAvatar,
+      user_avatar: settings.myAvatar || user.avatar || fallbackAvatar
+    };
+  }
 
-    phoneScreen.classList.toggle('dark-mode', isDark);
+  // 只展开模板原文；名字里出现的 {{...}} 是数据，不再次执行。
+  function replaceAppearanceVariables(source, chat, format = 'text') {
+    const values = getAppearanceVariables(chat);
+    return String(source || '').replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (match, key) => {
+      if (!Object.prototype.hasOwnProperty.call(values, key)) return match;
+      const value = String(values[key]);
+      // CSS 十六进制转义同时适用于引号内的文本、URL 和选择器片段。
+      return format === 'css'
+        ? value.replace(/[^a-zA-Z0-9_\-\u0080-\uffff]/gu, char => `\\${char.codePointAt(0).toString(16)} `)
+        : value;
+    });
+  }
 
+  function renderAppearanceHtml(source, chat) {
+    if (!String(source || '').includes('{{')) return source || '';
+    const template = document.createElement('template');
+    template.innerHTML = source;
+    const visit = node => {
+      if (node.nodeType === 3) {
+        node.textContent = replaceAppearanceVariables(node.textContent, chat);
+        return;
+      }
+      if (node.nodeType === 1) {
+        // 模板变量只用于显示内容，不作为脚本执行。
+        if (node.localName === 'script') return;
+        if (node.localName === 'style') {
+          node.textContent = replaceAppearanceVariables(node.textContent, chat, 'css');
+          return;
+        }
+        for (const attr of Array.from(node.attributes)) {
+          if (/^on/i.test(attr.name)) continue;
+          node.setAttribute(attr.name, replaceAppearanceVariables(attr.value, chat, attr.name === 'style' ? 'css' : 'text'));
+        }
+      }
+      for (const child of Array.from(node.childNodes)) visit(child);
+    };
+    visit(template.content);
+    return template.innerHTML;
+  }
 
-    if (toggleSwitch) {
-      toggleSwitch.checked = isDark;
+  let appearanceVariableSignature = '';
+  function refreshAppearanceVariables(chat = state.chats?.[state.activeChatId]) {
+    const signature = JSON.stringify([chat?.id, getAppearanceVariables(chat)]);
+    const changed = signature !== appearanceVariableSignature;
+    appearanceVariableSignature = signature;
+    applyGlobalCss(state.globalSettings.globalCss, chat);
+    applyScopedCss(chat?.settings?.customCss || '', '#chat-messages', 'custom-bubble-style', chat);
+    const modal = document.getElementById('character-profile-modal');
+    const hasCustomVariables = state.globalSettings.customThoughtsUIEnabled
+      && [state.globalSettings.customThoughtsHTML, state.globalSettings.customThoughtsCSS].some(source => source?.includes('{{'));
+    if (changed && hasCustomVariables && chat && modal?.classList.contains('visible') && typeof window.showCharacterProfileModal === 'function') {
+      void window.showCharacterProfileModal(chat.id);
     }
-
-    localStorage.setItem('ephone-theme', theme);
   }
 
-
-  function toggleTheme() {
-    const toggleSwitch = document.getElementById('theme-toggle-switch');
-
-    const newTheme = toggleSwitch.checked ? 'dark' : 'light';
-    applyTheme(newTheme);
-  }
-
-
-
-  function applyScopedCss(cssString, scopeId, styleTagId) {
+  function applyScopedCss(cssString, scopeId, styleTagId, chat) {
     const styleTag = document.getElementById(styleTagId);
     if (!styleTag) return;
 
     if (!cssString || cssString.trim() === '') {
-      styleTag.innerHTML = '';
+      styleTag.textContent = '';
       return;
     }
 
 
-    const scopedCss = cssString
+    const scopedCss = replaceAppearanceVariables(cssString, chat, 'css')
       .replace(/\s*\.message-bubble\.user\s+([^{]+\{)/g, `${scopeId} .message-bubble.user $1`)
       .replace(/\s*\.message-bubble\.ai\s+([^{]+\{)/g, `${scopeId} .message-bubble.ai $1`)
       .replace(/\s*\.message-bubble\s+([^{]+\{)/g, `${scopeId} .message-bubble $1`);
 
-    styleTag.innerHTML = scopedCss;
+    if (styleTag.textContent !== scopedCss) styleTag.textContent = scopedCss;
   }
 
 
-  function applyGlobalCss(cssString) {
+  function applyGlobalCss(cssString, chat) {
     const styleTag = document.getElementById('global-custom-style');
     if (styleTag) {
 
-      styleTag.innerHTML = cssString || '';
+      const css = replaceAppearanceVariables(cssString, chat, 'css');
+      if (styleTag.textContent !== css) styleTag.textContent = css;
     }
   }
 
@@ -425,6 +478,7 @@
           await db.globalSettings.put(state.globalSettings);
 
           // 应用设置
+          if (data.theme) applyTheme(data.theme, data.nightOptions || {});
           applyGlobalWallpaper();
           applyCPhoneWallpaper();
           applyMyPhoneWallpaper();
@@ -435,10 +489,8 @@
           applyCustomFont(state.globalSettings.fontUrl);
           applyStatusBarVisibility();
           applyWidgetData();
-          if (data.chatActionButtonsOrder) {
-            renderButtonOrderEditor();
-            applyButtonOrder();
-          }
+          renderButtonOrderEditor();
+          applyButtonOrder();
 
           // 刷新界面
           renderWallpaperScreen();
@@ -553,10 +605,11 @@
           note: "此文件包含外观设置、CSS样式、壁纸和图标数据。"
         },
         // 核心设置
-        theme: localStorage.getItem('ephone-theme') || 'light',
+        ...window.EPhoneNight.settings(),
         showStatusBar: state.globalSettings.showStatusBar,
         enableMinimalChatUI: state.globalSettings.enableMinimalChatUI,
         detachStatusBar: state.globalSettings.detachStatusBar,
+        memoryDialogStyle: state.globalSettings.memoryDialogStyle === true,
         // CSS (最需要美化阅读的部分)
         globalCss: state.globalSettings.globalCss || "",
         // 字体
@@ -569,6 +622,9 @@
         globalFontSize: state.globalSettings.globalFontSize || 16,
         // 布局排序
         chatActionButtonsOrder: state.globalSettings.chatActionButtonsOrder,
+        chatHeaderButtonsOrder: state.globalSettings.chatHeaderButtonsOrder,
+        chatSelectionButtonsOrder: state.globalSettings.chatSelectionButtonsOrder,
+        messageActionsOrder: state.globalSettings.messageActionsOrder,
         // 资源数据 (壁纸/图标)
         wallpaper: state.globalSettings.wallpaper,
         cphoneWallpaper: state.globalSettings.cphoneWallpaper,
@@ -893,6 +949,10 @@
   window.applyTheme = applyTheme;
   window.applyScopedCss = applyScopedCss;
   window.applyGlobalCss = applyGlobalCss;
+  window.replaceAppearanceVariables = replaceAppearanceVariables;
+  window.getAppearanceVariables = getAppearanceVariables;
+  window.renderAppearanceHtml = renderAppearanceHtml;
+  window.refreshAppearanceVariables = refreshAppearanceVariables;
   window.applyPhoneFrame = applyPhoneFrame;
   window.applyAppIcons = applyAppIcons;
   window.applyCPhoneAppIcons = applyCPhoneAppIcons;
@@ -905,7 +965,6 @@
   window.applyTrueFullscreen = applyTrueFullscreen;
   window.applyWidgetData = applyWidgetData;
   window.initLockScreen = initLockScreen;
-  window.toggleTheme = toggleTheme;
   window.importAppearanceSettings = importAppearanceSettings;
   window.exportAppearanceSettings = exportAppearanceSettings;
 
@@ -935,7 +994,7 @@
       state.globalSettings.fontLocalName = '';
       state.globalSettings.fontLocalSize = 0;
       state.globalSettings.fontSourceMode = 'default';
-      state.globalSettings.theme = 'light';
+      state.globalSettings.theme = 'system';
       state.globalSettings.appIcons = defaultAppIcons;
       state.globalSettings.cphoneAppIcons = defaultCPhoneIcons;
       state.globalSettings.myphoneAppIcons = defaultMyPhoneIcons;
@@ -945,13 +1004,17 @@
       state.globalSettings.detachStatusBar = false;
       state.globalSettings.enableMinimalChatUI = false;
       state.globalSettings.alwaysShowMusicIsland = false;
+      state.globalSettings.memoryDialogStyle = false;
 
       state.globalSettings.chatActionButtonsOrder = null;
+      state.globalSettings.chatHeaderButtonsOrder = null;
+      state.globalSettings.chatSelectionButtonsOrder = null;
+      state.globalSettings.messageActionsOrder = null;
+      applyButtonOrder();
 
       await db.globalSettings.put(state.globalSettings);
 
-      localStorage.setItem('ephone-theme', 'light');
-      applyTheme('light');
+      applyTheme('system', {});
 
       applyGlobalWallpaper();
       applyCPhoneWallpaper();

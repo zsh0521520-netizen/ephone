@@ -195,9 +195,11 @@ window.initEventBindingsA = async function(state, db) {
         let importedCount = 0;
         for (const fileData of selectedFiles) {
           const bookName = fileData.name.replace(/\.txt$/i, '');
+          const createdAt = Date.now();
 
           const newWorldBook = {
-            id: 'wb_txt_' + Date.now() + '_' + importedCount,
+            id: 'wb_txt_' + createdAt + '_' + importedCount,
+            createdAt,
             name: bookName,
             content: [{
               keys: [],
@@ -364,9 +366,11 @@ window.initEventBindingsA = async function(state, db) {
         let importedCount = 0;
         for (const fileData of selectedFiles) {
           const bookName = fileData.name.replace(/\.docx$/i, '');
+          const createdAt = Date.now();
 
           const newWorldBook = {
-            id: 'wb_docx_' + Date.now() + '_' + importedCount,
+            id: 'wb_docx_' + createdAt + '_' + importedCount,
+            createdAt,
             name: bookName,
             content: [{
               keys: [],
@@ -573,9 +577,11 @@ window.initEventBindingsA = async function(state, db) {
         let importedCount = 0;
         for (const fileData of selectedFiles) {
           const bookName = fileData.name.replace(/\.(txt|docx)$/i, '');
+          const createdAt = Date.now();
 
           const newWorldBook = {
-            id: 'wb_zip_' + Date.now() + '_' + importedCount,
+            id: 'wb_zip_' + createdAt + '_' + importedCount,
+            createdAt,
             name: `${bookName} (来自${fileData.zipName})`,
             content: [{
               keys: [],
@@ -736,8 +742,10 @@ window.initEventBindingsA = async function(state, db) {
         return;
       }
 
+      const createdAt = Date.now();
       const newWorldBook = {
-        id: 'wb_' + Date.now(),
+        id: 'wb_' + createdAt,
+        createdAt,
         name: newBookName.trim(),
         content: newEntries,
         categoryId: null
@@ -1031,8 +1039,7 @@ window.initEventBindingsA = async function(state, db) {
     qzoneStickerPanelState.panelEl = document.getElementById('qzone-sticker-panel');
     qzoneStickerPanelState.gridEl = document.getElementById('qzone-sticker-grid');
 
-    const savedTheme = localStorage.getItem('ephone-theme') || 'light';
-    applyTheme(savedTheme);
+    window.EPhoneNight.init();
 
 
 
@@ -1208,7 +1215,7 @@ window.initEventBindingsA = async function(state, db) {
     document.getElementById('export-data-btn').addEventListener('click', async () => {
 
       const choice = await showChoiceModal('选择导出方式', [{
-        text: '分片导出 (推荐，打包为ZIP，解压每个切片选择增量导入)',
+        text: '分片导出（推荐，下载压缩包，解压后逐个导入里面的文件）',
         value: 'slice'
       },
       {
@@ -1223,11 +1230,11 @@ window.initEventBindingsA = async function(state, db) {
 
 
       if (choice === 'slice') {
-        exportDataAsSlicedZip();
+        await exportDataAsSlicedZip();
       } else if (choice === 'stream') {
-        exportDataAsStream();
+        await exportDataAsStream();
       } else if (choice === 'blob') {
-        exportDataAsBlob();
+        await exportDataAsBlob();
       }
 
     });
@@ -1257,10 +1264,54 @@ window.initEventBindingsA = async function(state, db) {
       document.getElementById('offline-mode-options').style.display = e.target.checked ? 'block' : 'none';
     });
     
-    // 连续回复开关事件（回复条数范围）
-    document.getElementById('enable-reply-count-range-toggle').addEventListener('change', (e) => {
-      document.getElementById('reply-count-range-config').style.display = e.target.checked ? 'block' : 'none';
-    });
+    const replyCountToggle = document.getElementById('enable-reply-count-range-toggle');
+    const replyCountConfig = document.getElementById('reply-count-range-config');
+    const replyCountRangeFields = document.getElementById('reply-count-range-fields');
+    const replyCountThresholdField = document.getElementById('reply-count-threshold-field');
+    const replyCountThresholdLabel = document.getElementById('reply-count-threshold-label');
+    const minReplyCountInput = document.getElementById('min-reply-count-input');
+    const maxReplyCountInput = document.getElementById('max-reply-count-input');
+    const replyCountThresholdInput = document.getElementById('reply-count-threshold-input');
+    const replyCountHint = document.getElementById('reply-count-hint');
+
+    function readReplyCountDraft() {
+      const mode = replyCountConfig.querySelector('input[name="reply-count-mode"]:checked').value;
+      if (mode === 'range') {
+        const min = minReplyCountInput.valueAsNumber;
+        const max = maxReplyCountInput.valueAsNumber;
+        if (!Number.isSafeInteger(min) || min < 1) {
+          return { message: '最少回复条数须为正整数', invalidInput: minReplyCountInput };
+        }
+        if (!Number.isSafeInteger(max) || max < min) {
+          return { message: '最多回复条数须为整数，且不能少于最少条数', invalidInput: maxReplyCountInput };
+        }
+        const message = min === max ? `每次回复 ${min} 条` : `每次回复 ${min} 至 ${max} 条`;
+        return { settings: { replyCountMode: mode, minReplyCount: min, maxReplyCount: max }, message };
+      }
+
+      const threshold = replyCountThresholdInput.valueAsNumber;
+      const less = mode === 'less';
+      const bound = less ? threshold - 1 : threshold + 1;
+      if (!Number.isSafeInteger(threshold) || !Number.isSafeInteger(bound) || threshold < (less ? 2 : 0)) {
+        const message = less ? '请输入至少为 2 的有效整数' : '请输入 0 或更大的有效整数';
+        return { message, invalidInput: replyCountThresholdInput };
+      }
+      const message = less ? `最多回复 ${bound} 条` : `至少回复 ${bound} 条`;
+      return { settings: { replyCountMode: mode, replyCountThreshold: threshold }, message };
+    }
+
+    function updateReplyCountFields() {
+      const mode = replyCountConfig.querySelector('input[name="reply-count-mode"]:checked').value;
+      replyCountConfig.hidden = !replyCountToggle.checked;
+      replyCountRangeFields.hidden = mode !== 'range';
+      replyCountThresholdField.hidden = mode === 'range';
+      replyCountThresholdLabel.textContent = mode === 'more' ? '大于' : '小于';
+      replyCountThresholdInput.min = mode === 'more' ? 0 : 2;
+      replyCountHint.textContent = readReplyCountDraft().message;
+    }
+
+    replyCountToggle.addEventListener('change', updateReplyCountFields);
+    replyCountConfig.addEventListener('input', updateReplyCountFields);
     
     document.getElementById('import-btn').addEventListener('click', () => document.getElementById('import-data-input').click());
     document.getElementById('time-perception-toggle').addEventListener('change', (e) => {
@@ -1311,6 +1362,7 @@ window.initEventBindingsA = async function(state, db) {
         
         await db.chats.put(chat);
         
+        if (window.GroupMemory?.independent(chat)) return;
         // 如果切换到结构化模式且有长期记忆，提示转换
         if (mode === 'structured' && chat.longTermMemory && chat.longTermMemory.length > 0 && window.structuredMemoryManager) {
           const confirmed = await showCustomConfirm(
@@ -1624,6 +1676,7 @@ window.initEventBindingsA = async function(state, db) {
           longTermMemory: [],
           thoughtsHistory: []
         };
+        window.applyDefaultChatSettings?.(newChat);
         state.chats[newChatId] = newChat;
         await db.chats.put(newChat);
         renderChatList();
@@ -1787,6 +1840,7 @@ window.initEventBindingsA = async function(state, db) {
       }
       if (content.startsWith('/n ') || content.startsWith('/旁白 ')) {
         const narrationText = content.replace(/^\/n\s+|^\/旁白\s+/, '');
+        if (!narrationText.trim()) return;
 
         const msg = {
           role: 'system', // 设为 system 居中显示
@@ -1805,27 +1859,9 @@ window.initEventBindingsA = async function(state, db) {
         chatInput.focus();
         return; // 阻止发送普通消息
       }
-      const msg = {
-        role: 'user',
-        content,
-        timestamp: Date.now()
-      };
-
-      if (currentReplyContext) {
-        msg.quote = currentReplyContext;
-      }
-
-
-      appendMessage(msg, chat);
-
-
-      (async () => {
-        chat.history.push(msg);
-        if (window.CharacterBond) window.CharacterBond.onMessageSaved(chat, msg);
-        await db.chats.put(chat);
-        renderChatList();
-
-      })();
+      addUserChatText(chat, content, currentReplyContext).catch(error => {
+        console.error('保存聊天消息失败:', error);
+      });
 
 
       chatInput.value = '';
@@ -1834,7 +1870,7 @@ window.initEventBindingsA = async function(state, db) {
       cancelReplyMode();
       document.body.classList.remove('chat-actions-expanded');
     });
-    document.getElementById('wait-reply-btn').addEventListener('click', () => triggerAiResponse({ manual: true }));
+    document.getElementById('wait-reply-btn').addEventListener('click', () => triggerAiResponse({ manual: true, apiAction: '等待回复', apiTrigger: '点等待回复' }));
     chatInput.addEventListener('keypress', (e) => {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
@@ -1848,6 +1884,93 @@ window.initEventBindingsA = async function(state, db) {
     let smartMatchDebounceTimer = null;
     const smartMatchPanel = document.getElementById('smart-sticker-match-panel');
     const smartMatchGrid = document.getElementById('smart-sticker-match-grid');
+    const smartMatchPagesMode = document.getElementById('smart-sticker-mode-pages');
+    const smartMatchScrollMode = document.getElementById('smart-sticker-mode-scroll');
+    const smartMatchPagination = document.getElementById('smart-sticker-match-pagination');
+    const smartMatchPrevious = document.getElementById('smart-sticker-match-prev');
+    const smartMatchNext = document.getElementById('smart-sticker-match-next');
+    const smartMatchStatus = document.getElementById('smart-sticker-match-status');
+    const smartMatchPreferenceKey = 'ephone.smartStickerMatchMode';
+    let smartMatchMode = 'pages';
+    try {
+      if (localStorage.getItem(smartMatchPreferenceKey) === 'scroll') smartMatchMode = 'scroll';
+    } catch (_) { /* 存储不可用时仍可在本次使用中切换。 */ }
+    let smartMatchResults = [];
+    let smartMatchChat = null;
+    let smartMatchInput = '';
+    let smartMatchPage = 0;
+    let smartMatchPageSize = 1;
+    function updateSmartMatchModeButtons() {
+      smartMatchPagesMode.setAttribute('aria-pressed', String(smartMatchMode === 'pages'));
+      smartMatchScrollMode.setAttribute('aria-pressed', String(smartMatchMode === 'scroll'));
+    }
+    updateSmartMatchModeButtons();
+
+    function renderSmartStickerMatches() {
+      if (!smartMatchResults.length || !smartMatchChat) return;
+      smartMatchPanel.style.display = 'block';
+      smartMatchPanel.dataset.mode = smartMatchMode;
+      smartMatchPagination.hidden = smartMatchMode !== 'pages';
+      // 每张70px，间隔10px；按可用宽度分页，窄屏也不会裁掉当前页的表情。
+      smartMatchPageSize = Math.max(1, Math.floor((smartMatchGrid.clientWidth + 10) / 80));
+      const pageCount = Math.ceil(smartMatchResults.length / smartMatchPageSize);
+      smartMatchPage = Math.max(0, Math.min(smartMatchPage, pageCount - 1));
+      const visibleMatches = smartMatchMode === 'scroll' ? smartMatchResults :
+        smartMatchResults.slice(smartMatchPage * smartMatchPageSize, (smartMatchPage + 1) * smartMatchPageSize);
+      smartMatchGrid.replaceChildren();
+      visibleMatches.forEach(({ sticker }) => {
+        const stickerItem = document.createElement('button');
+        stickerItem.type = 'button';
+        stickerItem.className = 'sticker-item';
+        stickerItem.setAttribute('aria-label', `发送表情：${sticker.name}`);
+        const image = document.createElement('div');
+        image.className = 'sticker-image-container';
+        image.style.backgroundImage = `url(${JSON.stringify(sticker.url)})`;
+        const name = document.createElement('div');
+        name.className = 'sticker-name';
+        name.textContent = sticker.name;
+        stickerItem.append(image, name);
+        stickerItem.addEventListener('click', () => {
+          if (state.activeChatId !== smartMatchChat.id || chatInput.value.trim() !== smartMatchInput ||
+              !smartMatchChat.settings.enableStickerSmartMatch) return;
+          sendSmartMatchedSticker(sticker, smartMatchChat);
+        });
+        smartMatchGrid.appendChild(stickerItem);
+      });
+      smartMatchGrid.scrollLeft = 0;
+      smartMatchStatus.textContent = `${smartMatchPage + 1}/${pageCount}`;
+      smartMatchPrevious.disabled = smartMatchPage === 0;
+      smartMatchNext.disabled = smartMatchPage === pageCount - 1;
+    }
+
+    function setSmartMatchMode(mode) {
+      if (smartMatchMode === mode) return;
+      smartMatchMode = mode;
+      updateSmartMatchModeButtons();
+      try { localStorage.setItem(smartMatchPreferenceKey, smartMatchMode); } catch (_) {}
+      smartMatchPage = 0;
+      renderSmartStickerMatches();
+    }
+    smartMatchPagesMode.addEventListener('click', () => setSmartMatchMode('pages'));
+    smartMatchScrollMode.addEventListener('click', () => setSmartMatchMode('scroll'));
+    smartMatchPrevious.addEventListener('click', () => {
+      smartMatchPage--;
+      renderSmartStickerMatches();
+    });
+    smartMatchNext.addEventListener('click', () => {
+      smartMatchPage++;
+      renderSmartStickerMatches();
+    });
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => {
+        if (smartMatchPanel.style.display === 'none' || smartMatchMode !== 'pages') return;
+        const size = Math.max(1, Math.floor((smartMatchGrid.clientWidth + 10) / 80));
+        if (size !== smartMatchPageSize) {
+          smartMatchPage = Math.floor(smartMatchPage * smartMatchPageSize / size);
+          renderSmartStickerMatches();
+        }
+      }).observe(smartMatchGrid);
+    }
 
     // 输入框输入事件监听
     chatInput.addEventListener('input', () => {
@@ -1855,6 +1978,8 @@ window.initEventBindingsA = async function(state, db) {
       if (smartMatchDebounceTimer) {
         clearTimeout(smartMatchDebounceTimer);
       }
+      smartMatchPanel.style.display = 'none';
+      smartMatchResults = [];
 
       // 检查是否启用智能匹配
       if (!state.activeChatId) return;
@@ -1874,6 +1999,8 @@ window.initEventBindingsA = async function(state, db) {
 
       // 防抖：延迟300ms后执行匹配
       smartMatchDebounceTimer = setTimeout(() => {
+        if (state.activeChatId !== chat.id || chatInput.value.trim() !== inputText ||
+            !chat.settings.enableStickerSmartMatch) return;
         performSmartStickerMatch(inputText, chat);
       }, 300);
     });
@@ -1932,34 +2059,19 @@ window.initEventBindingsA = async function(state, db) {
         }
       });
 
-      // 按分数排序，取前5个
+      // 保留全部匹配结果，由分页或滑动模式控制浏览。
       matches.sort((a, b) => b.score - a.score);
-      const topMatches = matches.slice(0, 5);
 
-      if (topMatches.length === 0) {
+      if (matches.length === 0) {
         smartMatchPanel.style.display = 'none';
         return;
       }
 
-      // 渲染匹配结果
-      smartMatchGrid.innerHTML = '';
-      topMatches.forEach(({ sticker }) => {
-        const stickerItem = document.createElement('div');
-        stickerItem.className = 'sticker-item';
-        stickerItem.innerHTML = `
-          <div class="sticker-image-container" style="background-image: url('${sticker.url}');"></div>
-          <div class="sticker-name">${escapeHTML(sticker.name)}</div>
-        `;
-        
-        // 点击表情包发送
-        stickerItem.addEventListener('click', () => {
-          sendSmartMatchedSticker(sticker, chat);
-        });
-
-        smartMatchGrid.appendChild(stickerItem);
-      });
-
-      smartMatchPanel.style.display = 'block';
+      smartMatchResults = matches;
+      smartMatchChat = chat;
+      smartMatchInput = inputText;
+      smartMatchPage = 0;
+      renderSmartStickerMatches();
     }
 
     // 发送智能匹配的表情包
@@ -2153,8 +2265,11 @@ window.initEventBindingsA = async function(state, db) {
       state.globalSettings.detachStatusBar = document.getElementById('detach-status-bar-switch').checked;
       state.globalSettings.cleanChatDetail = document.getElementById('clean-chat-detail-switch').checked;
       state.globalSettings.cleanApiSettings = document.getElementById('clean-api-settings-switch').checked;
+      state.globalSettings.lockInterfaceZoom = document.getElementById('lock-interface-zoom-switch').checked;
+      state.globalSettings.allowPreviewZoom = document.getElementById('allow-preview-zoom-switch').checked;
       state.globalSettings.apiStyleBeautify = document.getElementById('api-style-beautify-switch').checked;
       state.globalSettings.dropdownPopupMode = document.getElementById('dropdown-popup-mode-switch').checked;
+      state.globalSettings.memoryDialogStyle = document.getElementById('memory-dialog-style-switch').checked;
       state.globalSettings.showThoughtChainInChat = document.getElementById('global-show-thought-chain-switch').checked;
       state.globalSettings.lockScreenEnabled = document.getElementById('lock-screen-toggle').checked;
       state.globalSettings.lockScreenBypassEnabled = document.getElementById('lock-screen-bypass-toggle').checked;
@@ -2168,7 +2283,8 @@ window.initEventBindingsA = async function(state, db) {
             state.globalSettings.lockScreenWallpaper = lockPreview.dataset.tempUrl;
         }
       }
-      await db.globalSettings.put(state.globalSettings);
+      await (window.saveSettingsRecord ? window.saveSettingsRecord(db.globalSettings, state.globalSettings) : db.globalSettings.put(state.globalSettings));
+      window.applyInterfaceZoomSettings?.();
 
 
       applyGlobalWallpaper();
@@ -2269,6 +2385,10 @@ window.initEventBindingsA = async function(state, db) {
       try {
 
       const nextApiConfig = { ...state.apiConfig };
+      if (window.EmbeddingApiSettings) {
+        nextApiConfig.embeddingConfig = window.EmbeddingApiSettings.read();
+        window.EmbeddingApiSettings.validate(nextApiConfig.embeddingConfig);
+      }
 
       nextApiConfig.proxyUrl = document.getElementById('proxy-url').value.trim();
       nextApiConfig.apiKey = document.getElementById('api-key').value.trim();
@@ -2358,6 +2478,11 @@ window.initEventBindingsA = async function(state, db) {
       nextApiConfig.novelaiApiKey = document.getElementById('novelai-api-key').value.trim();
       nextApiConfig.novelaiModel = document.getElementById('novelai-model').value;
       nextApiConfig.novelaiEnabled = document.getElementById('novelai-switch').checked;
+      nextApiConfig.novelaiSettings = { ...getNovelAISettings(), ...window.NovelAISettings.read() };
+      if (nextApiConfig.novelaiEnabled) {
+        window.NovelAIConnection.resolve(nextApiConfig.novelaiSettings);
+        if (!nextApiConfig.novelaiModel.trim()) throw new Error('请选择或填写NovelAI生图模型。');
+      }
       // 保存备份间隔
       nextApiConfig.githubBackupInterval = backupInterval;
       // 保存开关状态到 localStorage
@@ -2365,18 +2490,30 @@ window.initEventBindingsA = async function(state, db) {
       saveLegacySetting('github-auto-backup', githubAutoBackup);
       saveLegacySetting('github-backup-interval', backupInterval);
 
-      await db.apiConfig.put(nextApiConfig);
-      Object.assign(state.apiConfig, nextApiConfig);
+      if (window.vectorMemoryManager) {
+        if (!await window.vectorMemoryManager.saveApiConfiguration(nextApiConfig)) return;
+      } else {
+        await (window.saveSettingsRecord ? window.saveSettingsRecord(db.apiConfig, nextApiConfig) : db.apiConfig.put(nextApiConfig));
+        Object.assign(state.apiConfig, nextApiConfig);
+      }
       apiConfigSaved = true;
       flushLegacySettings();
 
       saveStage = '后台与全局设置';
       const nextGlobalSettings = { ...state.globalSettings };
+      if (window.PromptMacroSettings) nextGlobalSettings.promptMacros = window.PromptMacroSettings.read();
+      const routeObservationSwitch = document.getElementById('model-route-enabled');
+      if (routeObservationSwitch) nextGlobalSettings.modelRouteObservation = routeObservationSwitch.checked;
+      const randomHeadSwitch = document.getElementById('gemini-auto-random-head');
+      if (randomHeadSwitch) nextGlobalSettings.geminiAutoRandomHead = randomHeadSwitch.checked;
+      const promptCacheSwitch = document.getElementById('model-prompt-cache');
+      if (promptCacheSwitch) nextGlobalSettings.modelPromptCache = promptCacheSwitch.checked;
       const backgroundSwitch = document.getElementById('background-activity-switch');
       const intervalInput = document.getElementById('background-interval-input');
       const cooldownInput = document.getElementById('block-cooldown-input');
 
       nextGlobalSettings.enableBackgroundActivity = backgroundSwitch.checked;
+      nextGlobalSettings.backgroundQzoneOnly = document.getElementById('background-qzone-only-switch').checked;
       nextGlobalSettings.backgroundActivityInterval = parseInt(intervalInput.value) || 60;
       nextGlobalSettings.blockCooldownHours = parseFloat(cooldownInput.value) || 1;
       nextGlobalSettings.enableAiDrawing = document.getElementById('enable-ai-drawing-switch').checked;
@@ -2393,6 +2530,7 @@ window.initEventBindingsA = async function(state, db) {
       const previousThoughtsHTML = nextGlobalSettings.customThoughtsHTML;
       const previousThoughtsCSS = nextGlobalSettings.customThoughtsCSS;
       nextGlobalSettings.enableThoughts = document.getElementById('global-enable-thoughts-switch').checked;
+      nextGlobalSettings.enableOnlineOnlyRestriction = document.getElementById('global-online-only-restriction-switch').checked;
       nextGlobalSettings.customThoughtsUIEnabled = document.getElementById('custom-thoughts-ui-switch').checked;
       nextGlobalSettings.customThoughtsHTML = document.getElementById('custom-thoughts-html-textarea').value;
       nextGlobalSettings.customThoughtsCSS = document.getElementById('custom-thoughts-css-textarea').value;
@@ -2421,7 +2559,9 @@ window.initEventBindingsA = async function(state, db) {
 
       nextGlobalSettings.chatRenderWindow = parseInt(document.getElementById('chat-render-window-input').value) || 50;
       nextGlobalSettings.chatListRenderWindow = parseInt(document.getElementById('chat-list-render-window-input').value) || 30;
-      nextGlobalSettings.apiTemperature = parseFloat(document.getElementById('api-temperature-input').value);
+      const apiTemperature = document.getElementById('api-temperature-input').valueAsNumber;
+      if (Number.isFinite(apiTemperature)) nextGlobalSettings.apiTemperature = apiTemperature;
+      nextGlobalSettings.apiTemperatureEnabled = document.getElementById('api-temperature-enabled').checked;
       nextGlobalSettings.apiTopP = parseFloat(document.getElementById('api-top-p-input').value);
       nextGlobalSettings.apiMaxTokens = parseInt(document.getElementById('api-max-tokens-input').value) || 0;
       nextGlobalSettings.apiPresencePenalty = parseFloat(document.getElementById('api-presence-penalty-input').value);
@@ -2456,8 +2596,9 @@ window.initEventBindingsA = async function(state, db) {
         nextGlobalSettings.enableApiStream = apiStreamSwitch.checked;
       }
       
-      await db.globalSettings.put(nextGlobalSettings);
+      await (window.saveSettingsRecord ? window.saveSettingsRecord(db.globalSettings, nextGlobalSettings) : db.globalSettings.put(nextGlobalSettings));
       Object.assign(state.globalSettings, nextGlobalSettings);
+      window.PromptMacroSettings?.renderObservations();
       if (floatingBallSwitch && oldFloatingBallEnabled !== nextGlobalSettings.floatingBallEnabled && typeof toggleFloatingBall === 'function') {
         applySavedSetting('悬浮球设置', () => toggleFloatingBall(nextGlobalSettings.floatingBallEnabled));
       }
@@ -2504,6 +2645,7 @@ window.initEventBindingsA = async function(state, db) {
       saveLegacySetting('novelai-enabled', novelaiEnabled);
       saveLegacySetting('novelai-model', novelaiModel);
       saveLegacySetting('novelai-api-key', novelaiApiKey);
+      saveLegacySetting('novelai-settings', JSON.stringify(nextApiConfig.novelaiSettings));
       flushLegacySettings();
 
       // 保存Google Imagen配置到localStorage
@@ -2570,6 +2712,8 @@ window.initEventBindingsA = async function(state, db) {
 
       try {
         let isGemini = url === GEMINI_API_URL;
+        const cacheEnabled = document.getElementById('model-prompt-cache')?.checked ?? false;
+        const claudeModels = window.ModelPromptCache?.modelsRequest(url, key, cacheEnabled);
         const fetchOptions = isGemini ? {
           method: 'GET',
           mode: 'cors',
@@ -2580,15 +2724,19 @@ window.initEventBindingsA = async function(state, db) {
           mode: 'cors',
           cache: 'no-cache',
           credentials: 'omit',
-          headers: {
+          headers: claudeModels?.headers || {
             'Authorization': `Bearer ${key}`,
             'Content-Type': 'application/json'
           }
         };
 
         const response = await fetch(
-          isGemini ? `${GEMINI_API_URL}?key=${getRandomValue(key)}` : `${url}/v1/models`,
-          fetchOptions
+          isGemini ? `${GEMINI_API_URL}?key=${getRandomValue(key)}` : claudeModels?.url || `${url}/v1/models`,
+          { ...fetchOptions, apiTrace: globalThis.ApiCallInspector?.step(null, '读取可用模型', {
+            path: '模型设置', trigger: '点获取模型',
+            target: { name: ({ 'proxy-url': '主模型', 'secondary-proxy-url': '辅助模型', 'background-proxy-url': '后台模型',
+              'vision-proxy-url': '识图模型', 'couplespace-proxy-url': '情侣空间模型' })[urlInputId], type: '模型设置项' }
+          }) }
         );
 
         if (!response.ok) {
@@ -2608,7 +2756,15 @@ window.initEventBindingsA = async function(state, db) {
         const modelSelect = document.getElementById(selectId);
         modelSelect.innerHTML = '';
 
-        const savedModel = selectId === 'model-select' ? state.apiConfig.model : state.apiConfig.secondaryModel;
+        const configKey = {
+          'model-select': 'model',
+          'secondary-model-select': 'secondaryModel',
+          'background-model-select': 'backgroundModel',
+          'vision-model-select': 'visionModel',
+          'couplespace-model-select': 'couplespaceModel'
+        }[selectId];
+        const savedModel = document.getElementById(selectId.replace('-select', '-input')).value.trim()
+          || state.apiConfig[configKey];
 
         models.forEach(model => {
           const option = document.createElement('option');
@@ -2633,6 +2789,153 @@ window.initEventBindingsA = async function(state, db) {
     document.getElementById('fetch-secondary-models-btn').addEventListener('click', () => {
       fetchModels('secondary-proxy-url', 'secondary-api-key', 'secondary-model-select');
     });
+
+    {
+      const dialog = document.getElementById('api-model-test-dialog');
+      const form = document.getElementById('api-model-test-form');
+      const fields = document.getElementById('api-model-test-fields');
+      const target = document.getElementById('api-model-test-target');
+      const message = document.getElementById('api-model-test-message');
+      const acknowledgment = document.getElementById('api-model-test-ack');
+      const status = document.getElementById('api-model-test-status');
+      const output = document.getElementById('api-model-test-output');
+      const closeButton = document.getElementById('api-model-test-close');
+      const sendButton = document.getElementById('api-model-test-send');
+      let currentTest;
+
+      function updateTestSendButton() {
+        sendButton.disabled = !acknowledgment.checked || !message.value.trim();
+      }
+
+      document.querySelectorAll('[data-api-model-test]').forEach(button => {
+        button.addEventListener('click', () => {
+          const secondary = button.dataset.apiModelTest === 'secondary';
+          const prefix = secondary ? 'secondary-' : '';
+          const read = name => document.getElementById(prefix + name).value.trim();
+          const address = read('proxy-url');
+          const apiKey = read('api-key');
+          const model = read('model-input') || read('model-select');
+          const missing = [[address, '服务地址'], [apiKey, '密钥'], [model, '模型']]
+            .filter(([value]) => !value).map(([, label]) => label);
+          let problem = missing.length ? `请先填写或选择${missing.join('、')}。` : '';
+          let url;
+          if (!problem) {
+            try {
+              url = new URL(address);
+              if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) {
+                throw new Error();
+              }
+            } catch (_) {
+              problem = '请输入以 https:// 或 http:// 开头的服务地址，并把密钥填在密钥栏。';
+            }
+          }
+
+          currentTest?.controller?.abort();
+          currentTest = problem ? null : { url, apiKey, model };
+          target.textContent = [secondary ? '副 API' : '主 API', model].filter(Boolean).join(' · ');
+          form.reset();
+          message.value = '请用一句话介绍你能帮我做什么。';
+          fields.hidden = sendButton.hidden = Boolean(problem);
+          closeButton.textContent = problem ? '关闭' : '取消';
+          status.textContent = problem;
+          output.textContent = '';
+          updateTestSendButton();
+          dialog.showModal();
+          dialog.scrollTop = 0;
+        });
+      });
+
+      form.addEventListener('input', updateTestSendButton);
+      closeButton.addEventListener('click', () => dialog.close());
+      dialog.addEventListener('close', () => {
+        if (dialog.open) return;
+        currentTest?.controller?.abort();
+        currentTest = null;
+      });
+
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const test = currentTest;
+        if (!dialog.open || !test || test.controller || sendButton.disabled) return;
+
+        const { url, apiKey, model } = test;
+        const prompt = message.value;
+        const controller = new AbortController();
+        test.controller = controller;
+        const timeout = setTimeout(() => controller.abort(), 60000);
+        fields.hidden = sendButton.hidden = true;
+        closeButton.textContent = '关闭';
+        closeButton.focus();
+        status.textContent = '正在等待模型回复…';
+
+        const gemini = url.href.replace(/\/$/, '') === GEMINI_API_URL;
+        const key = gemini ? getRandomValue(apiKey) : apiKey;
+        try {
+          let headers = { 'Content-Type': 'application/json' };
+          let targetUrl = url;
+          let nativeClaude = false;
+          let body;
+          if (gemini) {
+            const modelName = encodeURIComponent(model.replace(/^models\//, ''));
+            url.pathname = `${url.pathname.replace(/\/$/, '')}/${modelName}:generateContent`;
+            url.searchParams.set('key', key);
+            body = { contents: [{ role: 'user', parts: [{ text: prompt }] }] };
+          } else if (window.ModelPromptCache) {
+            const useCache = document.getElementById('model-prompt-cache')?.checked ?? false;
+            const request = window.ModelPromptCache.request(url.href, key, { model, messages: [{ role: 'user', content: prompt }], stream: false }, { useCache });
+            targetUrl = request.url;
+            headers = request.headers;
+            body = request.body;
+            nativeClaude = request.native;
+          } else {
+            const path = url.pathname.replace(/\/+$/, '');
+            if (!path.endsWith('/chat/completions')) {
+              url.pathname = `${path}${path.endsWith('/v1') ? '' : '/v1'}/chat/completions`;
+            } else {
+              url.pathname = path;
+            }
+            headers.Authorization = `Bearer ${key}`;
+            body = { model, messages: [{ role: 'user', content: prompt }], stream: false };
+          }
+
+          const response = await fetch(targetUrl instanceof URL ? targetUrl.href : targetUrl, {
+            method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal,
+            credentials: 'omit', skipApiHistory: true, ...(nativeClaude ? { redirect: 'error' } : {})
+          });
+          if (!response.ok) throw await getChatApiHttpError(response);
+          const data = await response.json().catch(() => {
+            throw new Error('服务商返回的内容不是可读取的模型回复，请检查服务地址。');
+          });
+          if (data?.error) throw new Error(getModelApiErrorDetail(data).message || '服务商返回了错误。');
+
+          const candidate = data?.candidates?.[0];
+          const reply = data?.choices?.[0]?.message;
+          const text = gemini
+            ? getStreamDeltaText({ content: candidate?.content?.parts?.filter(part => !part?.thought) })
+            : getStreamDeltaText(reply) || reply?.refusal || getStreamDeltaText({ content: data?.content?.filter?.(part => part?.type === 'text') });
+          if (typeof text !== 'string' || !text.trim()) {
+            const reason = data?.promptFeedback?.blockReason || candidate?.finishReason || data?.choices?.[0]?.finish_reason;
+            throw new Error(reason ? `模型没有返回文字（${reason}）。` : '模型没有返回可显示的文字。');
+          }
+          if (!dialog.open || currentTest !== test) return;
+          status.textContent = '测试成功';
+          output.textContent = text;
+        } catch (error) {
+          if (!dialog.open || currentTest !== test) return;
+          status.textContent = '测试失败';
+          if (controller.signal.aborted) {
+            output.textContent = '等待回复超时，服务商可能已收到本次请求。';
+          } else if (error instanceof TypeError) {
+            output.textContent = '浏览器未能连接到接口。请检查服务地址、网络，或确认服务商允许从网页调用。';
+          } else {
+            const reason = error.message || '没有收到具体的失败原因。';
+            output.textContent = key ? reason.replaceAll(key, '［密钥已隐藏］').replaceAll(encodeURIComponent(key), '［密钥已隐藏］') : reason;
+          }
+        } finally {
+          clearTimeout(timeout);
+        }
+      });
+    }
 
     document.getElementById('fetch-background-models-btn').addEventListener('click', () => {
       fetchModels('background-proxy-url', 'background-api-key', 'background-model-select');
@@ -2686,183 +2989,17 @@ window.initEventBindingsA = async function(state, db) {
       }
     });
 
-    // ========== 移动端控制台功能 ==========
-    (function () {
-      const consoleLogs = [];
-      let currentFilter = 'all';
+    window.initModelSearchSelects();
 
-      // 保存原始console方法
-      const originalConsole = {
-        log: console.log,
-        warn: console.warn,
-        error: console.error,
-        info: console.info
-      };
-
-      // 添加日志到数组
-      function addLog(type, args) {
-        const timestamp = new Date().toLocaleTimeString('zh-CN', { hour12: false });
-        const message = Array.from(args).map(arg => {
-          if (typeof arg === 'object') {
-            try {
-              return JSON.stringify(arg, null, 2);
-            } catch (e) {
-              return String(arg);
-            }
-          }
-          return String(arg);
-        }).join(' ');
-
-        consoleLogs.push({ type, timestamp, message });
-
-        // 限制日志数量，最多保存1000条
-        if (consoleLogs.length > 1000) {
-          consoleLogs.shift();
-        }
-      }
-
-      // 重写console方法
-      console.log = function (...args) {
-        originalConsole.log.apply(console, args);
-        addLog('log', args);
-      };
-
-      console.warn = function (...args) {
-        originalConsole.warn.apply(console, args);
-        addLog('warn', args);
-      };
-
-      console.error = function (...args) {
-        originalConsole.error.apply(console, args);
-        addLog('error', args);
-      };
-
-      console.info = function (...args) {
-        originalConsole.info.apply(console, args);
-        addLog('info', args);
-      };
-
-      // 捕获未处理的错误
-      window.addEventListener('error', (event) => {
-        const message = `${event.message}\n  at ${event.filename}:${event.lineno}:${event.colno}`;
-        addLog('error', [message]);
-      });
-
-      // 捕获未处理的Promise拒绝
-      window.addEventListener('unhandledrejection', (event) => {
-        const message = `Unhandled Promise Rejection: ${event.reason}`;
-        addLog('error', [message]);
-      });
-
-      // 渲染控制台内容
-      function renderConsole() {
-        const content = document.getElementById('mobile-console-content');
-        if (!content) return;
-
-        const filteredLogs = currentFilter === 'all'
-          ? consoleLogs
-          : consoleLogs.filter(log => log.type === currentFilter);
-
-        if (filteredLogs.length === 0) {
-          content.innerHTML = '<div style="padding: 20px; text-align: center; color: var(--text-secondary);">暂无日志</div>';
-          return;
-        }
-
-        content.innerHTML = filteredLogs.map(log =>
-          `<div class="console-entry ${log.type}">
-            <span class="console-timestamp">[${log.timestamp}]</span>
-            <span class="console-message">${log.message}</span>
-          </div>`
-        ).join('');
-
-        // 自动滚动到底部
-        content.scrollTop = content.scrollHeight;
-      }
-
-      // 打开控制台按钮
-      const openConsoleBtn = document.getElementById('open-console-btn');
-      if (openConsoleBtn) {
-        const openConsoleHandler = async () => {
-          const consolePanel = document.getElementById('mobile-console');
-          if (consolePanel) {
-            consolePanel.style.display = 'flex';
-            renderConsole();
-
-            // 首次打开控制台时显示提示
-            const hasShownConsoleTip = localStorage.getItem('ephoneConsoleFirstTipShown');
-            if (!hasShownConsoleTip) {
-              await showCustomAlert(
-                '💡 控制台使用提示',
-                '如果您是因为遇到问题才打开控制台的，发现报错后请将错误信息发送给作者。\n\n您可以点击左上角的小人图标，进入私信页面联系作者。'
-              );
-              localStorage.setItem('ephoneConsoleFirstTipShown', 'true');
-            }
-          }
-        };
-        openConsoleBtn.addEventListener('click', openConsoleHandler);
-        openConsoleBtn.addEventListener('touchend', (e) => {
-          e.preventDefault();
-          openConsoleHandler();
-        }, { passive: false });
-      }
-
-      // 关闭控制台按钮
-      const closeConsoleBtn = document.getElementById('console-close-btn');
-      if (closeConsoleBtn) {
-        const closeConsoleHandler = () => {
-          const consolePanel = document.getElementById('mobile-console');
-          if (consolePanel) {
-            consolePanel.style.display = 'none';
-          }
-        };
-        closeConsoleBtn.addEventListener('click', closeConsoleHandler);
-        closeConsoleBtn.addEventListener('touchend', (e) => {
-          e.preventDefault();
-          closeConsoleHandler();
-        }, { passive: false });
-      }
-
-      // 清空控制台按钮
-      const clearConsoleBtn = document.getElementById('console-clear-btn');
-      if (clearConsoleBtn) {
-        const clearConsoleHandler = () => {
-          consoleLogs.length = 0;
-          renderConsole();
-        };
-        clearConsoleBtn.addEventListener('click', clearConsoleHandler);
-        clearConsoleBtn.addEventListener('touchend', (e) => {
-          e.preventDefault();
-          clearConsoleHandler();
-        }, { passive: false });
-      }
-
-      // 控制台标签切换
-      const consoleTabs = document.querySelectorAll('.console-tab');
-      consoleTabs.forEach(tab => {
-        const tabClickHandler = () => {
-          consoleTabs.forEach(t => t.classList.remove('active'));
-          tab.classList.add('active');
-          currentFilter = tab.dataset.tab;
-          renderConsole();
-        };
-        tab.addEventListener('click', tabClickHandler);
-        tab.addEventListener('touchend', (e) => {
-          e.preventDefault();
-          tabClickHandler();
-        }, { passive: false });
-      });
-
-      // 添加初始欢迎日志
-      console.log('移动端控制台已启动');
-      console.info('可在API设置中打开控制台查看日志');
-    })();
-    // ========== 移动端控制台功能结束 ==========
+    window.EPhoneConsole?.initUI();
 
     document.getElementById('add-world-book-btn').addEventListener('click', async () => {
       const name = await showCustomPrompt('创建世界书', '请输入书名');
       if (name && name.trim()) {
+        const createdAt = Date.now();
         const newBook = {
-          id: 'wb_' + Date.now(),
+          id: 'wb_' + createdAt,
+          createdAt,
           name: name.trim(),
           content: '',
           isGlobal: false,
@@ -2870,33 +3007,27 @@ window.initEventBindingsA = async function(state, db) {
         };
         await db.worldBooks.add(newBook);
         state.worldBooks.push(newBook);
-        renderWorldBookScreen();
         openWorldBookEditor(newBook.id);
       }
     });
 
+    let savingWorldBook = false;
     document.getElementById('save-world-book-btn').addEventListener('click', async () => {
-      if (!window.editingWorldBookId) return;
-      const book = state.worldBooks.find(wb => wb.id === window.editingWorldBookId);
-      if (!book) return;
-
+      const bookId = window.editingWorldBookId;
+      if (savingWorldBook || bookId == null) return;
 
       const newName = document.getElementById('world-book-name-input').value.trim();
       if (!newName) {
         alert('书名不能为空！');
         return;
       }
-      book.name = newName;
       const categoryId = document.getElementById('world-book-category-select').value;
-      book.categoryId = categoryId ? parseInt(categoryId) : null;
 
       // 保存全局开关状态
       const isGlobal = document.getElementById('world-book-global-switch').checked;
-      book.isGlobal = isGlobal;
 
       // 保存注入位置（无论是否全局都保存）
       const injectPosition = document.getElementById('world-book-inject-position-select').value;
-      book.injectPosition = injectPosition;
 
       const entriesContainer = document.getElementById('world-book-entries-container');
       const entryBlocks = entriesContainer.querySelectorAll('.message-editor-block');
@@ -2908,6 +3039,7 @@ window.initEventBindingsA = async function(state, db) {
         const isEnabled = block.querySelector('.entry-enabled-switch').checked;
         if (content) {
           newEntries.push({
+            ...(window.CharacterNetwork ? { relationshipEntryId: block.dataset.relationshipEntryId || window.CharacterNetwork.newId() } : {}),
             comment: block.querySelector('.entry-comment-input').value.trim(),
             keys: keysInput ? keysInput.split(',').map(k => k.trim()).filter(k => k) : [],
             content: content,
@@ -2915,18 +3047,42 @@ window.initEventBindingsA = async function(state, db) {
           });
         }
       });
-      book.content = newEntries;
-
-
-      await db.worldBooks.put(book);
+      const changes = {
+        name: newName,
+        categoryId: categoryId ? Number(categoryId) : null,
+        isGlobal,
+        injectPosition,
+        content: newEntries,
+        updatedAt: Date.now()
+      };
+      savingWorldBook = true;
+      try {
+        const saved = await db.transaction('rw', db.worldBooks, async () => {
+          const stored = await db.worldBooks.get(bookId);
+          if (!stored) return false;
+          await db.worldBooks.put({ ...stored, ...changes });
+          return true;
+        });
+        if (!saved) {
+          await showCustomAlert('保存失败', '这本世界书已被删除。');
+          return;
+        }
+      } catch (error) {
+        console.error('保存世界书失败', error);
+        await showCustomAlert('保存失败', '世界书未能保存，请重试。');
+        return;
+      } finally {
+        savingWorldBook = false;
+      }
+      const book = state.worldBooks.find(wb => wb.id === bookId);
+      if (book) Object.assign(book, changes);
+      if (window.editingWorldBookId !== bookId ||
+          !document.getElementById('world-book-editor-screen').classList.contains('active')) return;
       document.getElementById('world-book-editor-title').textContent = newName;
       window.editingWorldBookId = null;
 
 
       showScreen('world-book-screen');
-
-
-      await renderWorldBookScreen();
     });
 
     document.getElementById('chat-messages').addEventListener('click', async (e) => {
@@ -3076,7 +3232,7 @@ window.initEventBindingsA = async function(state, db) {
         const transcriptEl = bubble ? bubble.querySelector('.voice-transcript') : null;
 
 
-        if ((voiceBody.dataset.voiceId || voiceBody.dataset.ttsProvider === 'elevenlabs') && transcriptEl && transcriptEl.style.display === 'block') {
+        if ((voiceBody.dataset.voiceId || ['elevenlabs', 'fish'].includes(voiceBody.dataset.ttsProvider)) && transcriptEl && transcriptEl.style.display === 'block') {
 
 
           if (chat.isGroup) {
@@ -3297,7 +3453,8 @@ window.initEventBindingsA = async function(state, db) {
               
               db.chats.put(chat);
               renderChatInterface(chat.id);
-              triggerAiResponse();
+              triggerAiResponse({ chatId: chat.id, apiPath: '聊天 → 情侣空间邀请', apiAction: '回应邀请处理结果',
+                apiTrigger: action === 'accept' ? '接受情侣空间邀请' : '拒绝情侣空间邀请', apiMessage: responseMsg });
             }
           }
         }
@@ -3350,6 +3507,180 @@ window.initEventBindingsA = async function(state, db) {
       }
     });
 
+    const characterCountryGroup = document.getElementById('character-country-group');
+    const characterCountryPicker = document.getElementById('character-country-picker');
+    const characterCountrySummary = characterCountryPicker.querySelector('summary');
+    const characterCountrySearch = document.getElementById('character-country-search');
+    const characterCountryOptions = document.getElementById('character-country-options');
+    const characterCountryEmpty = document.getElementById('character-country-empty');
+    const characterCountryCurrent = document.getElementById('character-country-current');
+    const characterCurrencyRate = document.getElementById('character-currency-rate');
+    const dynamicCurrencyGroup = document.getElementById('dynamic-currency-transfer-group');
+    const dynamicCurrencySwitch = document.getElementById('dynamic-currency-transfer-switch');
+    let selectedCharacterCountry = 'China';
+
+    function selectCharacterCountry(country) {
+      selectedCharacterCountry = Object.hasOwn(CURRENCY_MAP, country) ? country : 'China';
+      const currency = CURRENCY_MAP[selectedCharacterCountry];
+      characterCountryCurrent.textContent = `${currency.countryName} (${currency.symbol} ${currency.name})`;
+      const rate = `1 ${currency.code} ${currency.code === 'CNY' ? '=' : '≈'} ${currency.rate} CNY`;
+      characterCurrencyRate.textContent = `参考汇率（${CURRENCY_RATE_DATE}）：${rate}`;
+      for (const option of characterCountryOptions.children) {
+        option.setAttribute('aria-pressed', String(option.value === selectedCharacterCountry));
+      }
+    }
+
+    for (const [country, currency] of Object.entries(CURRENCY_MAP)) {
+      const option = document.createElement('button');
+      option.type = 'button';
+      option.value = country;
+      option.textContent = `${currency.countryName} (${currency.symbol} ${currency.name} · ${currency.code})`;
+      option.dataset.search = `${country} ${option.textContent}`.toLowerCase();
+      option.addEventListener('click', () => {
+        selectCharacterCountry(country);
+        characterCountryPicker.open = false;
+        characterCountrySummary.focus();
+      });
+      characterCountryOptions.appendChild(option);
+    }
+
+    function filterCharacterCountries() {
+      const query = characterCountrySearch.value.trim().toLowerCase();
+      let hasMatch = false;
+      for (const option of characterCountryOptions.children) {
+        option.hidden = !option.dataset.search.includes(query);
+        if (!option.hidden) hasMatch = true;
+      }
+      characterCountryEmpty.hidden = hasMatch;
+      characterCountryOptions.scrollTop = 0;
+    }
+
+    characterCountrySearch.addEventListener('input', filterCharacterCountries);
+    characterCountryPicker.addEventListener('toggle', () => {
+      if (characterCountryPicker.open) {
+        characterCountrySearch.focus({ preventScroll: true });
+      } else {
+        characterCountrySearch.value = '';
+        filterCharacterCountries();
+      }
+    });
+    characterCountryPicker.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || event.isComposing || !characterCountryPicker.open) return;
+      event.preventDefault();
+      characterCountryPicker.open = false;
+      characterCountrySummary.focus();
+    });
+    document.addEventListener('click', event => {
+      if (characterCountryPicker.open && !characterCountryPicker.contains(event.target)) {
+        characterCountryPicker.open = false;
+      }
+    });
+
+    const currencyConverter = document.getElementById('character-currency-converter');
+    const openCurrencyConverter = document.getElementById('open-character-currency-converter');
+    const closeCurrencyConverter = document.getElementById('close-character-currency-converter');
+    const currencyAmountInput = document.getElementById('character-currency-amount');
+    const currencyFromSelect = document.getElementById('character-currency-from');
+    const currencyToSelect = document.getElementById('character-currency-to');
+    const currencyResult = document.getElementById('character-currency-result');
+    const conversionCurrencies = new Map(Object.values(CURRENCY_MAP).map(currency => [currency.code, currency]));
+    const amountFormat = new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 12 });
+    const scientificAmountFormat = new Intl.NumberFormat('zh-CN', { notation: 'scientific', maximumSignificantDigits: 12 });
+
+    for (const { name, code } of conversionCurrencies.values()) {
+      const option = new Option(`${code} ${name}`, code);
+      currencyFromSelect.add(option);
+      currencyToSelect.add(option.cloneNode(true));
+    }
+
+    function formatCurrencyAmount(amount) {
+      const magnitude = Math.abs(amount);
+      const useScientific = magnitude >= 1e15 || (magnitude > 0 && magnitude < 1e-8);
+      return (useScientific ? scientificAmountFormat : amountFormat).format(amount);
+    }
+
+    function updateCurrencyConversion() {
+      const amount = currencyAmountInput.valueAsNumber;
+      if (!Number.isFinite(amount)) {
+        currencyResult.value = currencyAmountInput.validity.badInput ? '请输入有效金额' : '—';
+        return;
+      }
+
+      const from = conversionCurrencies.get(currencyFromSelect.value);
+      const to = conversionCurrencies.get(currencyToSelect.value);
+      const converted = amount * (from.rate / to.rate);
+      if (!Number.isFinite(converted)) {
+        currencyResult.value = '金额超出可换算范围';
+        return;
+      }
+
+      const operator = from.code === to.code ? '=' : '≈';
+      currencyResult.value = `${formatCurrencyAmount(amount)} ${from.code} ${operator} ${formatCurrencyAmount(converted)} ${to.code}`;
+    }
+
+    currencyAmountInput.addEventListener('input', updateCurrencyConversion);
+    currencyFromSelect.addEventListener('change', updateCurrencyConversion);
+    currencyToSelect.addEventListener('change', updateCurrencyConversion);
+
+    openCurrencyConverter.addEventListener('click', () => currencyConverter.showModal());
+    closeCurrencyConverter.addEventListener('click', () => currencyConverter.close());
+    currencyConverter.addEventListener('click', event => {
+      if (event.target === currencyConverter) currencyConverter.close();
+    });
+    currencyConverter.addEventListener('keydown', event => {
+      if (event.key === 'Tab') currencyConverter.setAttribute('data-tab-navigation', '');
+    });
+    currencyConverter.addEventListener('pointerdown', () => currencyConverter.removeAttribute('data-tab-navigation'));
+    currencyConverter.addEventListener('close', () => {
+      currencyConverter.removeAttribute('data-tab-navigation');
+      openCurrencyConverter.focus({ preventScroll: true });
+    });
+
+    const injectThoughtToggle = document.getElementById('inject-thought-toggle');
+    const injectThoughtRounds = document.getElementById('inject-thought-rounds');
+    function updateThoughtInjectionFields() {
+      document.getElementById('inject-thought-rounds-row').hidden = !injectThoughtToggle.checked;
+      injectThoughtRounds.disabled = !injectThoughtToggle.checked;
+    }
+    injectThoughtToggle.addEventListener('change', updateThoughtInjectionFields);
+    document.getElementById('reset-inject-thought-rounds').addEventListener('click', () => {
+      injectThoughtRounds.value = injectThoughtRounds.defaultValue;
+    });
+
+    const narratorModeToggle = document.getElementById('narrator-mode-toggle');
+    const editNarratorPrompt = document.getElementById('edit-narrator-prompt-btn');
+    const narratorPromptDialog = document.getElementById('narrator-prompt-dialog');
+    const narratorPromptInput = document.getElementById('narrator-prompt-input');
+    const narratorPromptStatus = document.getElementById('narrator-prompt-status');
+    let defaultNarratorPrompt = '';
+    let narratorPromptDraft = '';
+
+    function showNarratorPrompt(value) {
+      narratorPromptInput.value = value || defaultNarratorPrompt;
+      narratorPromptInput.setSelectionRange(0, 0);
+      narratorPromptInput.scrollTop = 0;
+    }
+
+    function updateNarratorPromptEntry() {
+      editNarratorPrompt.hidden = !narratorModeToggle.checked;
+      narratorPromptStatus.textContent = narratorPromptDraft ? '自定义' : '默认';
+    }
+
+    narratorModeToggle.addEventListener('change', updateNarratorPromptEntry);
+    editNarratorPrompt.addEventListener('click', () => {
+      showNarratorPrompt(narratorPromptDraft);
+      narratorPromptDialog.showModal();
+    });
+    narratorPromptDialog.querySelector('form').addEventListener('submit', event => {
+      if (event.submitter?.value !== 'apply') return;
+      const prompt = narratorPromptInput.value.trim();
+      narratorPromptDraft = prompt === defaultNarratorPrompt ? '' : prompt;
+      updateNarratorPromptEntry();
+    });
+    document.getElementById('reset-narrator-prompt-btn').addEventListener('click', () => {
+      showNarratorPrompt('');
+    });
+
     document.getElementById('chat-settings-btn').addEventListener('click', async () => {
       loadThemePresetsDropdown();
       if (typeof loadCustomBubbleThemes === 'function') {
@@ -3358,7 +3689,12 @@ window.initEventBindingsA = async function(state, db) {
       if (!state.activeChatId) return;
       const chat = state.chats[state.activeChatId];
       const isGroup = chat.isGroup;
+      document.getElementById('record-latest-api-call-label').textContent = isGroup
+        ? '记录此群聊的 API 调用'
+        : '记录此角色的 API 调用';
+      document.getElementById('record-latest-api-call').checked = chat.recordLatestApiCall === true;
       window.ttsSettings.loadChat(chat);
+      window.CharacterNetworkSettings?.loadChat(chat, openMemberEditor);
       if (window.CharacterBond) window.CharacterBond.loadSettingsUi(chat);
       const mcpEditor = document.getElementById('chat-mcp-permission-editor');
       const groupMcpNote = document.getElementById('group-mcp-permission-note');
@@ -3425,6 +3761,7 @@ window.initEventBindingsA = async function(state, db) {
       document.getElementById('my-persona-group').style.display = 'block';
       document.getElementById('my-avatar-group').style.display = 'block';
       document.getElementById('my-group-nickname-group').style.display = isGroup ? 'block' : 'none';
+      document.getElementById('my-real-name-group').hidden = isGroup;
       document.getElementById('my-nickname-group').style.display = isGroup ? 'none' : 'block';
       document.getElementById('group-avatar-group').style.display = isGroup ? 'block' : 'none';
       document.getElementById('group-members-group').style.display = isGroup ? 'block' : 'none';
@@ -3446,8 +3783,9 @@ window.initEventBindingsA = async function(state, db) {
       document.getElementById('ai-avatar-group').style.display = isGroup ? 'none' : 'block';
       document.getElementById('assign-group-section').style.display = isGroup ? 'none' : 'block';
       document.getElementById('ai-original-name-group').style.display = isGroup ? 'none' : 'block';
+      window.CharacterIdentity?.renderSettings(chat);
+      window.CharacterTodos.renderSettings(chat);
       document.getElementById('ai-voice-id-group').style.display = isGroup ? 'none' : 'block';
-      document.getElementById('inject-thought-group').style.display = isGroup ? 'none' : 'block';
       document.getElementById('todo-list-setting-group').style.display = isGroup ? 'none' : 'flex';
       document.getElementById('offline-mode-group').style.display = 'block'; // 群聊和单聊都显示线下模式
       document.getElementById('ai-cooldown-group').style.display = isGroup ? 'none' : 'block';
@@ -3456,35 +3794,35 @@ window.initEventBindingsA = async function(state, db) {
       document.getElementById('memory-archive-section').style.display = 'block';
       document.getElementById('export-character-full-btn').style.display = isGroup ? 'none' : 'block';
       document.getElementById('chat-name-input').value = chat.name;
+      document.getElementById('chat-background-qzone-only-select').value =
+        chat.settings.backgroundQzoneOnly == null ? 'null' : String(chat.settings.backgroundQzoneOnly);
 
       // 加载角色国籍和动态货币开关
-      const countrySelect = document.getElementById('character-country-select');
-      const dynamicCurrencyGroup = document.getElementById('dynamic-currency-transfer-group');
+      characterCountryGroup.hidden = isGroup;
+      dynamicCurrencyGroup.hidden = isGroup;
+      characterCountryPicker.open = false;
       if (!isGroup) {
-        document.getElementById('character-country-group').style.display = 'block';
-        countrySelect.value = chat.country || 'China';
-        if (dynamicCurrencyGroup) {
-          dynamicCurrencyGroup.style.display = 'flex';
-          document.getElementById('dynamic-currency-transfer-switch').checked = chat.settings.enableDynamicCurrency || false;
-        }
-      } else {
-        document.getElementById('character-country-group').style.display = 'none';
-        if (dynamicCurrencyGroup) dynamicCurrencyGroup.style.display = 'none';
+        selectCharacterCountry(chat.country);
+        dynamicCurrencySwitch.checked = Boolean(chat.settings.enableDynamicCurrency);
+        currencyAmountInput.value = '';
+        currencyFromSelect.value = CURRENCY_MAP[selectedCharacterCountry].code;
+        currencyToSelect.value = currencyFromSelect.value === 'CNY' ? 'USD' : 'CNY';
+        updateCurrencyConversion();
       }
 
       document.getElementById('my-persona').value = chat.settings.myPersona;
       document.getElementById('my-avatar-preview').src = chat.settings.myAvatar || (isGroup ? defaultMyGroupAvatar : defaultAvatar);
       document.getElementById('max-memory').value = chat.settings.maxMemory;
+      window.ShortTermMemory.load(chat);
       document.getElementById('linked-memory-count').value = chat.settings.linkedMemoryCount || 10;
       const bgPreview = document.getElementById('bg-preview');
-      const removeBgBtn = document.getElementById('remove-bg-btn');
+      document.getElementById('reset-chat-background-btn').disabled = !chat.settings.background;
       if (chat.settings.background) {
         bgPreview.src = chat.settings.background;
         bgPreview.style.display = 'block';
-        removeBgBtn.style.display = 'inline-block';
       } else {
+        bgPreview.removeAttribute('src');
         bgPreview.style.display = 'none';
-        removeBgBtn.style.display = 'none';
       }
       document.getElementById('lyrics-position-group').style.display = 'block';
 
@@ -3502,22 +3840,15 @@ window.initEventBindingsA = async function(state, db) {
       window.MemoryWorldTimeUI?.mount(chat);
 
 
-      const timezoneSelect = document.getElementById('time-zone-select');
-      document.getElementById('time-zone-search-input').value = '';
-
-      const timezones = Intl.supportedValuesOf('timeZone');
-      timezoneSelect.innerHTML = '';
-      timezones.forEach(tz => {
-        const option = document.createElement('option');
-        option.value = tz;
-        option.textContent = tz;
-        timezoneSelect.appendChild(option);
-      });
-
-      timezoneSelect.value = chat.settings.timeZone || 'Asia/Shanghai';
       window.TimeAwareness?.updateRoleTimePreview(true);
       document.getElementById('enable-synth-music-switch').checked = chat.settings.enableSynthMusic || false;
-      document.getElementById('narrator-mode-toggle').checked = chat.settings.enableNarratorMode || false;
+      narratorModeToggle.checked = chat.settings.enableNarratorMode || false;
+      document.getElementById('enable-chat-files-toggle').checked = window.ChatFiles?.enabled(chat) === true;
+      defaultNarratorPrompt = getDefaultNarratorPrompt(isGroup);
+      narratorPromptDraft = typeof chat.settings.customNarratorPrompt === 'string' ? chat.settings.customNarratorPrompt.trim() : '';
+      if (narratorPromptDraft === defaultNarratorPrompt) narratorPromptDraft = '';
+      document.getElementById('narrator-prompt-meeting-hint').hidden = isGroup;
+      updateNarratorPromptEntry();
       
       // 加载双语模式设置
       document.getElementById('bilingual-mode-toggle').checked = chat.settings.enableBilingualMode || false;
@@ -3646,7 +3977,11 @@ window.initEventBindingsA = async function(state, db) {
           document.getElementById('char-city-result').style.color = '#007bff';
         }
         document.getElementById('char-background-activity-switch').checked = chat.settings.enableBackgroundActivity;
-        document.getElementById('inject-thought-toggle').checked = chat.settings.injectLatestThought;
+        injectThoughtToggle.checked = !!chat.settings.injectLatestThought;
+        injectThoughtRounds.value = getThoughtInjectionRounds(chat.settings.thoughtInjectionRounds);
+        updateThoughtInjectionFields();
+        const onlineOnlyRestriction = chat.settings.enableOnlineOnlyRestriction;
+        document.getElementById('online-only-restriction-select').value = onlineOnlyRestriction == null ? 'null' : String(onlineOnlyRestriction);
         document.getElementById('char-auto-cart-clear-switch').checked = chat.settings.enableAutoCartClear || false;
         
         // 新增：加载后台查看用户手机设置
@@ -3658,17 +3993,16 @@ window.initEventBindingsA = async function(state, db) {
         }
         document.getElementById('char-view-myphone-chance-input').value = chat.settings.viewMyPhoneChance !== null && chat.settings.viewMyPhoneChance !== undefined ? chat.settings.viewMyPhoneChance : '';
 
-        // 读取回复条数范围设置（仅单聊）
-        const replyCountRangeGroup = document.getElementById('reply-count-range-group');
-        const replyCountRangeConfig = document.getElementById('reply-count-range-config');
-        const enableReplyCountRangeToggle = document.getElementById('enable-reply-count-range-toggle');
-        
-        replyCountRangeGroup.style.display = 'flex';
-        enableReplyCountRangeToggle.checked = chat.settings.enableMultiReply || false;
-        replyCountRangeConfig.style.display = enableReplyCountRangeToggle.checked ? 'block' : 'none';
-        
-        document.getElementById('min-reply-count-input').value = chat.settings.minReplyCount || 2;
-        document.getElementById('max-reply-count-input').value = chat.settings.maxReplyCount || 5;
+        // 旧设置没有模式字段，按原有范围读取。
+        document.getElementById('reply-count-range-group').style.display = 'flex';
+        const savedReplyCountMode = chat.settings.replyCountMode;
+        const replyCountMode = ['less', 'more'].includes(savedReplyCountMode) ? savedReplyCountMode : 'range';
+        replyCountConfig.querySelector(`input[name="reply-count-mode"][value="${replyCountMode}"]`).checked = true;
+        replyCountToggle.checked = chat.settings.enableMultiReply || false;
+        minReplyCountInput.value = chat.settings.minReplyCount || 2;
+        maxReplyCountInput.value = chat.settings.maxReplyCount || 5;
+        replyCountThresholdInput.value = chat.settings.replyCountThreshold ?? 5;
+        updateReplyCountFields();
 
         // 新增：读取AI行为控制设置
         const thoughtsSelect = document.getElementById('chat-enable-thoughts-select');
@@ -3746,6 +4080,7 @@ window.initEventBindingsA = async function(state, db) {
         document.getElementById('ai-birthday-day').value = birthday.day || '';
         
         document.getElementById('ai-avatar-preview').src = chat.settings.aiAvatar || defaultAvatar;
+        document.getElementById('my-real-name-input').value = chat.settings.myRealName || '';
         document.getElementById('my-nickname-input').value = chat.settings.myNickname || '我';
         document.getElementById('ai-action-cooldown-input').value = chat.settings.actionCooldownMinutes || 10;
         const select = document.getElementById('assign-group-select');
@@ -3790,6 +4125,7 @@ window.initEventBindingsA = async function(state, db) {
         db.worldBookCategories.toArray(),
         db.worldBooks.toArray()
       ]);
+      window.CharacterNetworkSettings?.setCategories(allCategories);
 
       const linkedBookIds = new Set(chat.settings.linkedWorldBookIds || []);
 
@@ -3885,11 +4221,11 @@ window.initEventBindingsA = async function(state, db) {
       const themeRadio = document.querySelector(`input[name="theme-select"][value="${chat.settings.theme || 'default'}"]`);
       if (themeRadio) themeRadio.checked = true;
       const chatFontSizeSlider = document.getElementById('chat-font-size-slider');
-      chatFontSizeSlider.value = chat.settings.fontSize || 13;
-      document.getElementById('chat-font-size-value').textContent = `${chatFontSizeSlider.value}px`;
+      chatFontSizeSlider.value = chat.settings.fontSize || chatFontSizeSlider.defaultValue;
       const customCssInput = document.getElementById('custom-css-input');
       customCssInput.value = chat.settings.customCss || '';
-      updateSettingsPreview();
+      customCssInput.dispatchEvent(new Event('input', { bubbles: true }));
+      window.GroupMemoryUI?.load(chat);
       document.getElementById('auto-memory-toggle').checked = chat.settings.enableAutoMemory || false;
       document.getElementById('auto-memory-interval').value = chat.settings.autoMemoryInterval || 20;
       document.getElementById('diary-mode-toggle').checked = chat.settings.enableDiaryMode || false;
@@ -4011,51 +4347,6 @@ window.initEventBindingsA = async function(state, db) {
 
 
 
-    document.getElementById('save-member-settings-btn').addEventListener('click', async () => {
-      if (!editingMemberId) return;
-      const chat = state.chats[state.activeChatId];
-      const member = chat.members.find(m => m.id === editingMemberId);
-      if (!member) return;
-
-      const newNickname = document.getElementById('member-name-input').value.trim();
-      if (!newNickname) {
-        alert("群昵称不能为空！");
-        return;
-      }
-      member.groupNickname = newNickname;
-      member.persona = document.getElementById('member-persona-input').value;
-      window.TimeAwareness?.saveMemberTimeZone(member);
-
-      const newAvatarUrl = document.getElementById('member-avatar-preview').src;
-
-
-
-      member.avatar = newAvatarUrl;
-
-
-      const characterProfile = state.chats[member.id];
-      if (window.mcpManager && typeof window.mcpManager.readPermissionEditor === 'function') {
-        member.mcp = window.mcpManager.readPermissionEditor(
-          document.getElementById('member-mcp-permission-editor')
-        );
-      }
-      if (characterProfile) {
-        characterProfile.settings.aiAvatar = newAvatarUrl;
-        characterProfile.settings.mcp = member.mcp;
-        await db.chats.put(characterProfile);
-      }
-
-
-      await db.chats.put(chat);
-
-
-      renderGroupMemberSettings(chat.members);
-      document.getElementById('member-settings-modal').classList.remove('visible');
-      editingMemberId = null;
-    });
-
-
-
     function openMemberEditor(memberId) {
       editingMemberId = memberId;
       const chat = state.chats[state.activeChatId];
@@ -4064,7 +4355,8 @@ window.initEventBindingsA = async function(state, db) {
 
       document.getElementById('member-name-input').value = member.groupNickname;
       document.getElementById('member-persona-input').value = member.persona;
-      window.TimeAwareness?.populateRoleTimeZones(document.getElementById('member-time-zone-select'), window.TimeAwareness.getMemberTimeZone(member));
+      window.CharacterNetworkSettings?.loadMember(chat, member);
+      window.TimeAwareness?.loadMemberTimeZone(member);
 
 
 
@@ -4078,7 +4370,9 @@ window.initEventBindingsA = async function(state, db) {
         );
       }
 
-      document.getElementById('member-settings-modal').classList.add('visible');
+      const modal = document.getElementById('member-settings-modal');
+      modal.classList.add('visible');
+      modal.querySelector('.modal-body').scrollTop = 0;
     }
 
     document.getElementById('cancel-member-settings-btn').addEventListener('click', () => {
@@ -4100,6 +4394,7 @@ window.initEventBindingsA = async function(state, db) {
       }
       member.groupNickname = newNickname;
       member.persona = document.getElementById('member-persona-input').value;
+      window.CharacterNetworkSettings?.applyMember(chat, member);
       window.TimeAwareness?.saveMemberTimeZone(member);
 
       const newAvatarUrl = document.getElementById('member-avatar-preview').src;
@@ -4335,6 +4630,23 @@ window.initEventBindingsA = async function(state, db) {
         try { window.ttsSettings.validateChat(); }
         catch (error) { await showCustomAlert('语音设置未完成', String(error.message).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])); return; }
       }
+      const previousRealName = chat.settings.myRealName;
+      const previousPersona = chat.settings.aiPersona;
+      const previousPersonaParagraphIds = chat.settings.personaParagraphIds;
+      const replyCountEnabled = !chat.isGroup && replyCountToggle.checked;
+      const replyCountDraft = chat.isGroup ? null : readReplyCountDraft();
+      if (replyCountEnabled && replyCountDraft.invalidInput) {
+        showToast(replyCountDraft.message, 'error');
+        replyCountDraft.invalidInput.focus();
+        return;
+      }
+      const thoughtRounds = injectThoughtRounds.valueAsNumber;
+      const validThoughtRounds = Number.isInteger(thoughtRounds) && thoughtRounds === getThoughtInjectionRounds(thoughtRounds);
+      if (!chat.isGroup && injectThoughtToggle.checked && !validThoughtRounds) {
+        showToast('注入轮数请输入 1–10 之间的整数', 'error');
+        injectThoughtRounds.focus();
+        return;
+      }
       const shouldOpenPetSetup = !chat.isGroup
         && !chat.settings.enableSharedPet
         && document.getElementById('shared-pet-switch').checked
@@ -4353,6 +4665,8 @@ window.initEventBindingsA = async function(state, db) {
 
       const newName = document.getElementById('chat-name-input').value.trim();
       if (!newName) return alert('备注名/群名不能为空！');
+      try { await window.GroupMemoryUI?.save(chat); }
+      catch (error) { showToast(error.message, 'error'); return; }
       if (!chat.isGroup && window.CharacterBond) {
         window.CharacterBond.setSwitches(
           chat,
@@ -4364,11 +4678,8 @@ window.initEventBindingsA = async function(state, db) {
       if (chat.isGroup) chat.name = newName;
 
       // 保存角色国籍
-      const selectedCountry = document.getElementById('character-country-select').value;
-      chat.country = selectedCountry;
-      
-      const dynamicCurrencySwitch = document.getElementById('dynamic-currency-transfer-switch');
-      if (dynamicCurrencySwitch) {
+      if (!chat.isGroup) {
+        chat.country = selectedCharacterCountry;
         chat.settings.enableDynamicCurrency = dynamicCurrencySwitch.checked;
       }
 
@@ -4378,7 +4689,8 @@ window.initEventBindingsA = async function(state, db) {
       chat.settings.customCss = document.getElementById('custom-css-input').value.trim();
       chat.settings.myPersona = document.getElementById('my-persona').value;
       chat.settings.myAvatar = document.getElementById('my-avatar-preview').src;
-      chat.settings.maxMemory = parseInt(document.getElementById('max-memory').value) || 10;
+      chat.settings.maxMemory = Math.max(1, parseInt(document.getElementById('max-memory').value) || 10);
+      window.ShortTermMemory.save(chat);
       chat.settings.linkedMemoryCount = parseInt(document.getElementById('linked-memory-count').value) || 10;
 
       const checkedBookItems = document.querySelectorAll('#world-book-checkboxes-container input[type="checkbox"]:checked');
@@ -4440,13 +4752,15 @@ window.initEventBindingsA = async function(state, db) {
         offset: parseInt(document.getElementById('lyrics-offset-input').value) || 10
       };
       chat.settings.enableSynthMusic = document.getElementById('enable-synth-music-switch').checked;
-      chat.settings.enableNarratorMode = document.getElementById('narrator-mode-toggle').checked;
       
       // 保存双语模式设置
       chat.settings.enableBilingualMode = document.getElementById('bilingual-mode-toggle').checked;
       chat.settings.bilingualDisplayMode = document.getElementById('bilingual-display-mode-select').value;
       if (window.languagePolicy) window.languagePolicy.saveSettingsUi(chat);
       
+      const backgroundQzoneOnlyValue = document.getElementById('chat-background-qzone-only-select').value;
+      chat.settings.backgroundQzoneOnly = backgroundQzoneOnlyValue === 'null' ? null : backgroundQzoneOnlyValue === 'true';
+
       if (chat.isGroup) {
         const checkedBilingualChars = document.querySelectorAll('#bilingual-chars-checkboxes-container input[type="checkbox"]:checked');
         const newBilingualChars = [];
@@ -4534,7 +4848,10 @@ window.initEventBindingsA = async function(state, db) {
         }
 
 
-        chat.settings.injectLatestThought = document.getElementById('inject-thought-toggle').checked;
+        chat.settings.injectLatestThought = injectThoughtToggle.checked;
+        if (validThoughtRounds) chat.settings.thoughtInjectionRounds = thoughtRounds;
+        const onlineOnlyRestrictionValue = document.getElementById('online-only-restriction-select').value;
+        chat.settings.enableOnlineOnlyRestriction = onlineOnlyRestrictionValue === 'null' ? null : onlineOnlyRestrictionValue === 'true';
 
         // 新增：保存AI行为控制设置
         const thoughtsValue = document.getElementById('chat-enable-thoughts-select').value;
@@ -4572,12 +4889,8 @@ window.initEventBindingsA = async function(state, db) {
           chat.settings.promptClearMemoryOnChatClear = promptClearMemoryValue === 'true';
         }
 
-        // 保存回复条数范围设置（仅单聊）
-        if (!chat.isGroup) {
-          chat.settings.enableMultiReply = document.getElementById('enable-reply-count-range-toggle').checked;
-          chat.settings.minReplyCount = parseInt(document.getElementById('min-reply-count-input').value) || 2;
-          chat.settings.maxReplyCount = parseInt(document.getElementById('max-reply-count-input').value) || 5;
-        }
+        chat.settings.enableMultiReply = replyCountEnabled;
+        if (replyCountDraft.settings) Object.assign(chat.settings, replyCountDraft.settings);
 
         chat.settings.offlineMinLength = parseInt(document.getElementById('offline-min-length-input').value) || 100;
         chat.settings.offlineMaxLength = parseInt(document.getElementById('offline-max-length-input').value) || 300;
@@ -4594,7 +4907,11 @@ window.initEventBindingsA = async function(state, db) {
         const newOriginalName = document.getElementById('ai-original-name-input').value.trim();
         if (!newOriginalName) return alert('对方本名不能为空！');
         chat.originalName = newOriginalName;
-        chat.settings.aiPersona = document.getElementById('ai-persona').value;
+        window.CharacterIdentity?.saveSettings(chat);
+        window.CharacterTodos.saveSettings(chat);
+        const persona = document.getElementById('ai-persona').value;
+        if (window.CharacterNetwork) window.CharacterNetwork.setPersona(chat.settings, persona);
+        else chat.settings.aiPersona = persona;
         
         // 保存动态年龄设置
         chat.settings.enableDynamicAge = document.getElementById('ai-dynamic-age-toggle').checked;
@@ -4624,6 +4941,7 @@ window.initEventBindingsA = async function(state, db) {
         chat.settings.voiceCallUnderstandingMode = document.getElementById('voice-call-understanding-select').value;
         chat.settings.voiceCallTextFallback = document.getElementById('voice-call-text-fallback-switch').checked;
         chat.settings.aiAvatar = document.getElementById('ai-avatar-preview').src;
+        chat.settings.myRealName = document.getElementById('my-real-name-input').value.trim();
         chat.settings.myNickname = document.getElementById('my-nickname-input').value.trim() || '我';
         chat.settings.actionCooldownMinutes = parseInt(document.getElementById('ai-action-cooldown-input').value) || 10;
 
@@ -4641,7 +4959,29 @@ window.initEventBindingsA = async function(state, db) {
         );
       }
 
-      await db.chats.put(chat);
+      const previousNarratorSettings = {
+        enableNarratorMode: chat.settings.enableNarratorMode,
+        customNarratorPrompt: chat.settings.customNarratorPrompt,
+        enableChatFiles: chat.settings.enableChatFiles
+      };
+      chat.settings.enableNarratorMode = narratorModeToggle.checked;
+      chat.settings.customNarratorPrompt = narratorPromptDraft;
+      chat.settings.enableChatFiles = document.getElementById('enable-chat-files-toggle').checked;
+      try {
+        if (window.CharacterNetworkSettings) await window.CharacterNetworkSettings.saveChat(chat);
+        else await db.chats.put(chat);
+      } catch (error) {
+        Object.assign(chat.settings, previousNarratorSettings);
+        if (!chat.isGroup) {
+          chat.settings.myRealName = previousRealName;
+          chat.settings.aiPersona = previousPersona;
+          if (previousPersonaParagraphIds === undefined) delete chat.settings.personaParagraphIds;
+          else chat.settings.personaParagraphIds = previousPersonaParagraphIds;
+        }
+        showToast(error.message || '聊天设置保存失败，请重试。', 'error');
+        return;
+      }
+      window.ChatFiles?.sync(chat);
       if (remarkChangeMessage) appendMessage(remarkChangeMessage, chat);
       if (!chat.isGroup) {
         await syncCharacterNameInGroups(chat);

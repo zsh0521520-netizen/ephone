@@ -7,6 +7,24 @@
 // 从 script.js 第 19174~19471 + 30934~31012 行拆分
 // ============================================================
 
+  async function addUserChatText(chat, content, quote) {
+    const message = { role: 'user', content, timestamp: Date.now() };
+    if (quote) message.quote = quote;
+    window.MemoryWorldTime?.capture(message, chat);
+    chat.history.push(message);
+    try {
+      window.CharacterBond?.onMessageSaved(chat, message);
+      await db.chats.put(chat);
+    } catch (error) {
+      const index = chat.history.indexOf(message);
+      if (index !== -1) chat.history.splice(index, 1);
+      throw error;
+    }
+    if (state.activeChatId === chat.id) appendMessage(message, chat).catch(console.error);
+    renderChatList().catch(console.error);
+  }
+  window.addUserChatText = addUserChatText;
+
   async function sendSticker(sticker) {
     if (!state.activeChatId) return;
     const chat = state.chats[state.activeChatId];
@@ -90,7 +108,7 @@
 
     // 4. 执行扣款和记账
     if (paymentMethod === 'balance') {
-      const success = await processTransaction(amount, 'expense', `转账给-${receiverName}`);
+      const success = await processTransaction(amount, 'expense', `转账给-${receiverName}`, chat.id);
       if (!success) return;
     } else if (paymentMethod.startsWith('kinship_')) {
       // 【修复重点】：使用 replace 提取完整 ID，而不是 split
@@ -106,6 +124,7 @@
 
         // B. 写入账单
         await db.userTransactions.add({
+          ...window.StoryTime?.transaction(chat.id),
           timestamp: Date.now(),
           type: 'expense',
           amount: amount,
@@ -115,9 +134,9 @@
         // C. 通知金主 (系统消息)
         const providerChat = state.chats[cardChatId];
         if (providerChat) {
-          let notifyContent = (cardChatId === chat.id)
-            ? `[消费通知：用户使用你的亲属卡向【你】转账了 ¥${amount.toFixed(2)}。]`
-            : `[消费通知：用户使用你的亲属卡向【${receiverName}】转账了 ¥${amount.toFixed(2)}。]`;
+          const { user, character } = window.RemarkNames.participantNames(providerChat);
+          const recipient = chat.isGroup ? chat.name : window.RemarkNames.participantNames(chat).character;
+          const notifyContent = `[消费通知：${user}使用${character ? `${character}的` : ''}亲属卡${recipient ? `向${recipient}` : ''}转账了 ¥${amount.toFixed(2)}。]`;
 
           providerChat.history.push({ role: 'system', content: notifyContent, timestamp: Date.now(), isHidden: true });
           await db.chats.put(providerChat);
@@ -176,7 +195,7 @@
     const modalOverlay = document.getElementById('custom-modal-overlay');
     modalOverlay.style.zIndex = 3002; // 比 waimai-request-modal 高
 
-    const success = await processTransaction(amount, 'expense', `为TA点外卖-${productInfo}`);
+    const success = await processTransaction(amount, 'expense', `为TA点外卖-${productInfo}`, chat.id);
 
     modalOverlay.style.zIndex = ''; // 恢复层级
 
@@ -193,9 +212,10 @@
     chat.history.push(visibleMessage);
 
 
+    const { user, character } = window.RemarkNames.participantNames(chat);
     const hiddenMessage = {
       role: 'system',
-      content: `[系统提示：用户(${myNickname})为你点了一份外卖作为【礼物】。外卖内容是"${productInfo}"，价值${amount}元。这不是一个代付请求，而是用户已经为你支付了。请你对此表示感谢。]`,
+      content: `[系统提示：${user}${character ? `为${character}` : ''}点了一份外卖作为礼物，已支付 ${amount} 元。外卖内容是“${productInfo}”。请对此作出回应。]`,
       timestamp: now + 1,
       isHidden: true
     };
@@ -409,6 +429,51 @@
 
 // ========== 转账响应处理（从 script.js 补充拆分，原第 26814~26917 行） ==========
 
+  function formatChatTransferEvent(chat, message) {
+    const amount = `${message.amount} ${message.currency || 'CNY'}`;
+    const parties = getChatTransferParties(chat, message);
+    if (message.isRefund || message.isReceived) {
+      return `[系统提示：${formatTransferResult(parties.sender, parties.recipient, message.isRefund ? 'refunded' : 'accepted')}（${amount}）。]`;
+    }
+    const transfer = `${parties.sender}${parties.recipient ? `向${parties.recipient}` : ''}发起转账`;
+    const status = message.status === 'accepted' || message.status === 'declined'
+      ? formatTransferResult(parties.recipient === '群聊' ? '' : parties.recipient, parties.sender, message.status)
+      : '待收款';
+    return `[系统提示：${transfer}（${amount}，${status}）。备注：${message.note || ''}]`;
+  }
+
+  function getChatTransferParties(chat, message) {
+    const names = window.RemarkNames.participantNames(chat);
+    const byUser = message.role === 'user';
+    if (!chat.isGroup) return byUser
+      ? { sender: names.user, recipient: names.character }
+      : { sender: names.character, recipient: names.user };
+    const eventName = window.RemarkNames.eventName;
+    const sender = byUser ? names.user : eventName(chat, message.senderName, message.senderId);
+    const receiverName = message.receiverName || (!byUser && message.isReceived ? '我' : '');
+    const recipient = message.responderId || message.responderName
+      ? eventName(chat, message.responderName, message.responderId)
+      : (receiverName === '群聊' ? '群聊' : eventName(chat, receiverName, message.receiverId));
+    return { sender, recipient };
+  }
+
+  function formatTransferResult(receiver, payer, status) {
+    const action = { accepted: '收取了', declined: '拒收了', refunded: '退还了' }[status];
+    if (receiver) return `${receiver}${action}${payer ? `${payer}的` : ''}转账`;
+    const result = { accepted: '已收款', declined: '已拒收', refunded: '已退还' }[status];
+    return `${payer ? `${payer}的` : ''}转账${result}`;
+  }
+
+  function formatLegacyTransferNotice(chat, content) {
+    if (typeof content !== 'string') return content;
+    const match = content.match(/^\[系统提示：你(接受了|拒绝并退还了)"([^"]+)"的转账。\]$/)
+      || content.match(/^\[系统提示：对方(收下了|退还了)([^。]+)的转账。\]$/);
+    if (!match) return content;
+    const names = window.RemarkNames.participantNames(chat);
+    const sender = chat.isGroup ? window.RemarkNames.eventName(chat, match[2]) : names.character;
+    return `[系统提示：${formatTransferResult(names.user, sender, ['接受了', '收下了'].includes(match[1]) ? 'accepted' : 'refunded')}。]`;
+  }
+
   async function handleUserTransferResponse(choice) {
     if (!activeTransferTimestamp) return;
 
@@ -431,6 +496,9 @@
       transferAmount = 0;
     }
 
+    const { sender: senderName } = getChatTransferParties(chat, originalMessage);
+    const receiverName = window.RemarkNames.participantNames(chat).user;
+    const previousStatus = originalMessage.status;
     originalMessage.status = choice;
     let systemContent;
 
@@ -440,18 +508,26 @@
         type: 'transfer',
         isRefund: true,
         amount: transferAmount,
-        note: '已拒收对方转账',
+        note: '已拒收转账',
+        receiverName: originalMessage.senderName,
+        receiverId: originalMessage.senderId,
         timestamp: Date.now()
       };
       chat.history.push(refundMessage);
-      systemContent = `[系统提示：你拒绝并退还了"${originalMessage.senderName}"的转账。]`;
+      systemContent = `[系统提示：${formatTransferResult(receiverName, senderName, 'refunded')}。]`;
 
     } else {
       if (transferAmount > 0) {
         const senderCurrency = getCurrencyForChat(chat);
         const cnyAmount = convertToCNY(transferAmount, senderCurrency);
 
-        const success = await processTransaction(cnyAmount, 'income', `收到转账-${originalMessage.senderName}`);
+        let success;
+        try {
+          success = await processTransaction(cnyAmount, 'income', `收到转账-${originalMessage.senderName}`, chat.id);
+        } catch (error) {
+          originalMessage.status = previousStatus;
+          throw error;
+        }
 
         if (success) {
           let alertMessage;
@@ -470,34 +546,37 @@
             note: '已收款',
             senderName: '我',
             receiverName: originalMessage.senderName,
+            receiverId: originalMessage.senderId,
             timestamp: Date.now()
           };
           chat.history.push(receivedMessage);
+          systemContent = `[系统提示：${formatTransferResult(receiverName, senderName, 'accepted')}。]`;
         } else {
+          originalMessage.status = previousStatus;
           alert("警告：金额入账失败，请检查控制台日志！");
         }
       } else {
+        originalMessage.status = previousStatus;
         alert("无法收款：该转账金额无效 (0元或数据损坏)。");
       }
 
-      systemContent = `[系统提示：你接受了"${originalMessage.senderName}"的转账。]`;
     }
 
-    const hiddenMessage = {
-      role: 'system',
-      content: systemContent,
-      timestamp: Date.now() + 1,
-      isHidden: true
-    };
-    chat.history.push(hiddenMessage);
+    if (systemContent) {
+      chat.history.push({ role: 'system', content: systemContent, timestamp: Date.now() + 1, isHidden: true });
+    }
 
     await db.chats.put(chat);
     hideTransferActionModal();
-    renderChatInterface(state.activeChatId);
+    renderChatInterface(state.activeChatId, { preserveScroll: true });
     renderChatList();
   }
 
   // ========== 全局暴露 ==========
+  window.formatChatTransferEvent = formatChatTransferEvent;
+  window.getChatTransferParties = getChatTransferParties;
+  window.formatTransferResult = formatTransferResult;
+  window.formatLegacyTransferNotice = formatLegacyTransferNotice;
   window.cancelReplyMode = cancelReplyMode;
   window.startReplyToMessage = startReplyToMessage;
   window.addLongPressListener = addLongPressListener;

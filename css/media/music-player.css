@@ -1,4 +1,9 @@
 /* 一起听内的多人同步设置；不改变播放器原有尺寸。 */
+.music-session-actions {
+    display: flex;
+    justify-content: center;
+    margin-top: 8px;
+}
 #music-sync-btn {
     flex-shrink: 0;
     max-width: 70px;
@@ -397,9 +402,77 @@
                gap: 10px;
            }
 
-           #persona-manage-actions {
+           .persona-library-footer {
+               --persona-select-bg: #eaf3ff;
+               --persona-select-text: #1759a0;
+               --persona-delete-bg: #fff0ef;
+               --persona-delete-text: #b82434;
                display: flex;
-               gap: 10px;
+               justify-content: center;
+               flex-shrink: 0;
+               padding: 12px 16px 16px;
+               border-top: 1px solid var(--border-color);
+               border-radius: 0 0 15px 15px;
+               background: var(--secondary-bg);
+           }
+
+           #phone-screen.dark-mode .persona-library-footer {
+               --persona-select-bg: #21374f;
+               --persona-select-text: #a8d0ff;
+               --persona-delete-bg: #48282e;
+               --persona-delete-text: #ffb5bd;
+           }
+
+           #persona-manage-actions:not([hidden]) {
+               display: grid;
+               grid-template-columns: repeat(3, minmax(0, 1fr));
+               gap: 8px;
+               width: min(100%, 360px);
+           }
+
+           .persona-library-footer button {
+               box-sizing: border-box;
+               min-height: 44px;
+               min-width: 0;
+               padding: 8px 6px;
+               border: 1px solid transparent;
+               border-radius: 10px;
+               background: var(--primary-bg);
+               color: var(--text-primary);
+               font: inherit;
+               font-size: 14px;
+               font-weight: 600;
+               line-height: 1.4;
+               white-space: nowrap;
+               cursor: pointer;
+           }
+
+           #close-persona-library-btn {
+               width: min(100%, 136px);
+           }
+
+           #persona-manage-actions #select-all-persona-btn:enabled {
+               background: var(--persona-select-bg);
+               color: var(--persona-select-text);
+           }
+
+           #persona-manage-actions #delete-selected-persona-btn:enabled {
+               background: var(--persona-delete-bg);
+               color: var(--persona-delete-text);
+           }
+
+           .persona-library-footer button:disabled {
+               color: var(--text-secondary);
+               cursor: default;
+           }
+
+           .persona-library-footer button:enabled:active {
+               border-color: currentColor;
+           }
+
+           .persona-library-footer button:focus-visible {
+               outline: 2px solid currentColor;
+               outline-offset: 2px;
            }
 
            .modal-header .action-button {
@@ -1649,6 +1722,134 @@
                font-size: 16px;
                line-height: 1;
                padding: 0 4px;
+           }
+
+           .favorites-header-actions {
+               display: flex;
+               align-items: center;
+               gap: 6px;
+               margin-left: auto;
+           }
+
+           #favorites-transfer-btn {
+               width: auto;
+               min-height: 44px;
+               padding: 0 4px;
+               border: 0;
+               background: none;
+               font: inherit;
+               font-size: 13px;
+               white-space: nowrap;
+           }
+
+           #favorites-view.selection-mode #favorites-transfer-btn {
+               visibility: hidden;
+           }
+
+           @media (max-width: 360px) {
+               #favorites-view > .header {
+                   display: grid;
+                   grid-template-columns: minmax(26px, 1fr) auto minmax(max-content, 1fr);
+                   gap: 6px;
+                   padding-right: 12px;
+                   padding-left: 12px;
+               }
+
+               #favorites-view .header > .favorites-title {
+                   position: static;
+                   max-width: none;
+                   transform: none;
+               }
+           }
+
+           #favorites-transfer-dialog {
+               position: fixed;
+               inset: 0;
+               box-sizing: border-box;
+               width: min(280px, calc(100% - 32px));
+               max-height: calc(100% - 32px);
+               margin: auto;
+               padding: 0;
+               border: 0;
+               border-radius: 14px;
+               background: var(--secondary-bg);
+               color: var(--text-primary);
+               box-shadow: 0 4px 20px rgba(0, 0, 0, .2);
+               text-align: center;
+           }
+
+           #favorites-transfer-dialog::backdrop {
+               background: rgba(0, 0, 0, .5);
+           }
+
+           #favorites-transfer-title {
+               margin: 0;
+               padding: 16px;
+               font-size: 17px;
+               font-weight: 600;
+           }
+
+           #favorites-transfer-dialog p {
+               margin: 0;
+               padding: 0 16px 16px;
+               font-size: 14px;
+               line-height: 1.5;
+               overflow-wrap: anywhere;
+           }
+
+           #favorites-transfer-dialog button {
+               min-height: 44px;
+               padding: 10px 8px;
+               border: 0;
+               background: none;
+               color: var(--accent-color);
+               font: inherit;
+               cursor: pointer;
+           }
+
+           #phone-screen.dark-mode #favorites-transfer-dialog button {
+               color: #80baff;
+           }
+
+           #favorites-transfer-dialog button:disabled {
+               opacity: .55;
+               cursor: default;
+           }
+
+           #favorites-transfer-dialog .favorites-transfer-primary {
+               font-weight: 600;
+           }
+
+           #favorites-transfer-dialog .favorites-transfer-choices button {
+               display: block;
+               width: 100%;
+               border-top: 1px solid var(--border-color);
+           }
+
+           .favorites-transfer-actions {
+               display: flex;
+               border-top: 1px solid var(--border-color);
+           }
+
+           .favorites-transfer-actions button {
+               flex: 1;
+           }
+
+           #favorites-transfer-dialog .favorites-transfer-actions button + button {
+               border-inline-start: 1px solid var(--border-color);
+           }
+
+           #favorites-transfer-dialog #favorites-transfer-error {
+               padding: 10px 16px;
+               border-top: 1px solid var(--border-color);
+           }
+
+           .fav-card-content audio,
+           .fav-card-content video {
+               display: block;
+               width: 100%;
+               max-height: 340px;
+               margin-top: 8px;
            }
 
            #favorites-list {

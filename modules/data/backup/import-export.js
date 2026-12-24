@@ -58,7 +58,7 @@
         inventory,
         emails,
         mailThreads, mailContacts, mailAccounts, mailEvents, mailPublicBoxes, mailSettings,
-        watchTogetherPlaylist,
+        watchTogetherPlaylist, videoAttachments,
         mcpConnections,
         mcpActivities,
         mcpSettings
@@ -113,7 +113,7 @@
         db.emails.toArray(),
         db.mailThreads.toArray(), db.mailContacts.toArray(), db.mailAccounts.toArray(),
         db.mailEvents.toArray(), db.mailPublicBoxes.toArray(), db.mailSettings.get('main'),
-        db.watchTogetherPlaylist.toArray(),
+        db.watchTogetherPlaylist.toArray(), db.videoAttachments.toArray(),
         db.mcpConnections.toArray(),
         db.mcpActivities.toArray(),
         db.mcpSettings.get('main')
@@ -175,7 +175,7 @@
         inventory,
         emails,
         mailThreads, mailContacts, mailAccounts, mailEvents, mailPublicBoxes, mailSettings,
-        watchTogetherPlaylist,
+        watchTogetherPlaylist, videoAttachments,
         mcpConnections: sanitizeMcpConnectionsForBackup(mcpConnections),
         mcpActivities,
         mcpSettings,
@@ -184,16 +184,19 @@
         localStorage: coupleSpaceLocalStorage
       });
 
+      for (const tableName of window.SmsEngine?.TABLES || []) backupData[tableName] = await db.table(tableName).toArray();
       const blob = new Blob(
         [JSON.stringify(backupData, null, 2)], {
         type: 'application/json'
       }
       );
+      const filename = `EPhone-Full-Backup-${new Date().toISOString().split('T')[0]}.json`;
+      if (window.EPhoneMobileFiles) {
+        await window.EPhoneMobileFiles.saveBlob(blob, filename);
+        return;
+      }
       const url = URL.createObjectURL(blob);
-      const link = Object.assign(document.createElement('a'), {
-        href: url,
-        download: `EPhone-Full-Backup-${new Date().toISOString().split('T')[0]}.json`
-      });
+      const link = Object.assign(document.createElement('a'), { href: url, download: filename });
       link.click();
       URL.revokeObjectURL(url);
 
@@ -307,6 +310,7 @@
         mailPublicBoxes: '公共邮箱',
         mailSettings: '邮箱设置',
         watchTogetherPlaylist: '观影播放列表',
+        videoAttachments: '聊天视频文件',
         mcpConnections: 'MCP连接',
         mcpActivities: 'MCP活动记录',
         mcpSettings: 'MCP设置',
@@ -468,48 +472,129 @@
   }
 
 
-  async function importStreamedBackup(backupData) {
-    try {
-      // 1. 先清理所有情侣空间相关的 localStorage
-      console.log('正在清理情侣空间 localStorage 数据...');
-      clearCoupleSpaceLocalStorage();
-      
-      // 2. 导入数据库
-      await db.transaction('rw', db.tables, async () => {
 
-        for (const table of db.tables) {
-          await table.clear();
-        }
+  const backupDataLabels = {
+    localStorage: '情侣空间数据',
+    browserSettings: '本机保存的设置',
+    imageReferences: '角色生图参考图',
+    apiInspectorCalls: '模型调用历史',
+    apiInspectorRules: '模型提示词修改',
+    apiInspectorSettings: '调用记录设置',
+    modelDiscussions: '模型讨论和文件夹',
+    modelDiscussionEntries: '模型讨论内容',
+    generationPreferences: '生成偏好',
+    keepAliveAssets: '自定义后台音频'
+  };
 
-
-        for (const tableName in backupData) {
-          // 跳过 localStorage 字段，它不是数据库表
-          if (tableName === 'localStorage' || tableName === 'mcpSecrets') continue;
-          
-          if (Array.isArray(backupData[tableName])) {
-            console.log(`正在导入表: ${tableName}, 记录数: ${backupData[tableName].length}`);
-            await db.table(tableName).bulkPut(backupData[tableName]);
-          }
-        }
-      });
-      
-      // 3. 如果备份中有 localStorage 数据，则恢复
-      if (backupData.localStorage) {
-        console.log('正在恢复情侣空间 localStorage 数据...');
-        restoreCoupleSpaceLocalStorage(backupData.localStorage);
-      } else {
-        console.log('备份中没有 localStorage 数据（可能是旧版备份），已清理情侣空间数据');
-      }
-
-    } catch (error) {
-
-      throw new Error(`数据库写入失败: ${error.message}`);
-    }
+  function backupObject(value) {
+    return !!value && typeof value === 'object' && !Array.isArray(value);
   }
 
+  function backupRows(data, name) {
+    if (!Object.hasOwn(data, name)) return null;
+    const value = data[name];
+    if (!Array.isArray(value) && !backupObject(value)) throw new Error('备份数据格式不正确');
+    const rows = Array.isArray(value) ? value : [{ id: 'main', ...value }];
+    if (!rows.every(backupObject)) throw new Error('备份记录格式不正确');
+    const decoded = decodeBackupRows(name, rows);
+    return rows.length && !decoded.length ? null : decoded;
+  }
 
+  async function chooseBackupMissingData(data) {
+    const tables = getBackupTables();
+    const missing = Object.keys(tables).filter(name => !Object.hasOwn(data, name));
+    if (!backupObject(data.localStorage)) missing.push('localStorage');
+    if (!backupObject(data.browserSettings)) missing.push('browserSettings');
+    if (Array.isArray(data.keepAliveAssets) && data.keepAliveAssets.some(row => typeof row?.audioData !== 'string')) {
+      missing.push('keepAliveAssets');
+    }
+    const browser = readBackupStorage(isBrowserBackupKey);
+    if (Object.keys(browser).some(key => !Object.hasOwn(data.browserSettings || {}, key))) missing.push('browserSettings');
+    if (!missing.length) return 'replace';
 
+    const examples = [...new Set(missing.map(name => backupDataLabels[name]).filter(Boolean))].slice(0, 4);
+    const hint = examples.length ? '（如' + examples.join('、') + '）' : '';
+    return showChoiceModal('备份里缺少部分资料' + hint, [
+      { text: '保留本机上备份文件里没有的资料', value: 'keep' },
+      { text: '清除本机上备份文件里没有的资料', value: 'clear' },
+      { text: '取消导入', value: null }
+    ]);
+  }
 
+  async function restoreBackupData(data, mode = 'merge') {
+    if (!backupObject(data)) throw new Error('备份文件格式不正确');
+    const full = mode !== 'merge';
+    const keepMissing = mode === 'keep';
+    const tables = getBackupTables();
+    const groups = new Map();
+    let recognized = false;
+
+    for (const key of ['localStorage', 'browserSettings']) {
+      if (!Object.hasOwn(data, key)) continue;
+      if (!backupObject(data[key])) throw new Error('备份设置格式不正确');
+      recognized = true;
+    }
+    for (const [name, table] of Object.entries(tables)) {
+      const rows = backupRows(data, name);
+      if (rows !== null) recognized = true;
+      if (rows === null && (!full || keepMissing)) continue;
+      if (!groups.has(table.db)) groups.set(table.db, []);
+      groups.get(table.db).push({ name, table, rows: rows || [] });
+    }
+    if (!recognized) throw new Error('备份中没有可导入的资料');
+
+    const previousCouple = exportCoupleSpaceLocalStorage();
+    const previousBrowser = readBackupStorage(isBrowserBackupKey);
+    const previousDatabases = new Map();
+    try {
+      if (full) {
+        if (!keepMissing || Object.hasOwn(data, 'localStorage')) {
+          writeBackupStorage(isCoupleBackupKey, data.localStorage || {}, true);
+        }
+        if (!keepMissing || Object.hasOwn(data, 'browserSettings')) {
+          writeBackupStorage(isBrowserBackupKey, data.browserSettings || {}, !keepMissing);
+        }
+      } else {
+        if (data.localStorage) mergeCoupleSpaceBackup(data.localStorage);
+        if (data.browserSettings) writeBackupStorage(isBrowserBackupKey, data.browserSettings);
+      }
+      const sortedGroups = [...groups].sort(([left], [right]) => Number(left === db) - Number(right === db));
+      for (const [database, entries] of sortedGroups) {
+        const snapshot = [];
+        await database.transaction('rw', entries.map(entry => entry.table), async () => {
+          for (const { name, table, rows } of entries) {
+            if (database !== db) snapshot.push([table, await table.toArray()]);
+            if (!full && backupObject(data[name]) && !data[name].id) {
+              const previous = await table.toCollection().first();
+              if (previous) rows[0] = { ...previous, ...data[name], id: previous.id };
+            }
+            if ((keepMissing || !full) && name === 'chats' && !Object.hasOwn(data, 'apiInspectorCalls')) {
+              const missingHistory = rows.filter(row => row.id && !Object.hasOwn(row, 'apiHistory'));
+              const current = await table.bulkGet(missingHistory.map(row => row.id));
+              missingHistory.forEach((row, index) => {
+                if (current[index]?.apiHistory) row.apiHistory = current[index].apiHistory;
+              });
+            }
+            if (full) await table.clear();
+            if (rows.length) await table.bulkPut(rows);
+          }
+        });
+        if (snapshot.length) previousDatabases.set(database, snapshot);
+      }
+    } catch (error) {
+      writeBackupStorage(isCoupleBackupKey, previousCouple, true);
+      writeBackupStorage(isBrowserBackupKey, previousBrowser, true);
+      for (const [database, entries] of previousDatabases) {
+        await database.transaction('rw', entries.map(([table]) => table), async () => {
+          for (const [table, rows] of entries) {
+            await table.clear();
+            if (rows.length) await table.bulkPut(rows);
+          }
+        });
+      }
+      throw error;
+    }
+  }
 
   async function handleSmartImport(file) {
     if (!file) return;
@@ -529,7 +614,13 @@
         return;
       }
 
-      if (data.type === 'slice' && data.data && typeof data.data === 'object') {
+      if (data.type === 'localStorage' && backupObject(data.data)) {
+        pendingBackupData = { type: 'slice', content: { localStorage: data.data } };
+        openSelectiveImportModal(pendingBackupData.content);
+        return;
+      }
+
+      if (data.type === 'slice' && backupObject(data.data)) {
         pendingBackupData = { type: 'slice', content: data.data };
         openSelectiveImportModal(data.data);
         return;
@@ -618,10 +709,11 @@
       'inventory': '物品清单',
       'emails': '邮件',
       'watchTogetherPlaylist': '观影播放列表',
+        videoAttachments: '聊天视频文件',
       'mcpConnections': 'MCP连接',
       'mcpActivities': 'MCP活动记录',
       'mcpSettings': 'MCP设置',
-      'localStorage': '情侣空间数据'
+      ...backupDataLabels
     };
 
     let foundData = false;
@@ -631,7 +723,7 @@
         let countText;
         
         // localStorage 是对象，显示键的数量
-        if (key === 'localStorage' && typeof backupDataContent[key] === 'object') {
+        if (['localStorage', 'browserSettings'].includes(key) && backupObject(backupDataContent[key])) {
           count = Object.keys(backupDataContent[key]).length;
           countText = `${count} 个键`;
         } else {
@@ -672,10 +764,10 @@
     if (!backupInfo) return;
 
     const confirmed = await showCustomConfirm(
-      '严重警告！',
-      '【完全导入】将删除您当前的所有数据并替换为备份文件中的内容。此操作不可撤销！<br><br><strong>确定要继续吗？</strong>', {
+      '确认完全导入',
+      '备份中包含的资料会替换本机对应资料。此操作无法撤销。', {
       confirmButtonClass: 'btn-danger',
-      confirmText: '我明白，覆盖所有数据'
+      confirmText: '继续完全导入'
     }
     );
     if (!confirmed) {
@@ -683,16 +775,10 @@
       return;
     }
 
-    await showCustomAlert("请稍候...", "正在执行完全导入，请勿关闭页面...");
-
     try {
-      if (backupInfo.type === 'streamed') {
-        await importStreamedBackup(backupInfo.content);
-      } else if (backupInfo.type === 'legacy') {
-        await importLegacyBackup(backupInfo.content);
-      } else {
-        throw new Error("未知的备份类型。");
-      }
+      const mode = await chooseBackupMissingData(backupInfo.content);
+      if (!mode) return;
+      await restoreBackupData(backupInfo.content, mode);
 
       await showCustomAlert('导入成功', '所有数据已成功恢复！应用即将刷新以应用所有更改。');
       try {
@@ -712,10 +798,10 @@
           if (restoredApiConfig.catboxEnable !== undefined) localStorage.setItem('catbox-enabled', restoredApiConfig.catboxEnable);
 
           // 同步 NovelAI
-          const novelaiSettings = localStorage.getItem('novelai-settings'); // NovelAI配置比较特殊，通常在localStorage，如果备份里有也可以恢复
-          // 注意：你的代码似乎没有把 novelai 的 key 存入 apiConfig 表，而是直接存 localStorage，
-          // 如果你的备份逻辑里没有包含 localStorage 的 novelai 数据，导入后确实会丢失。
-          // 但这里我们主要修复 ImgBB/Minimax/Catbox。
+          if (restoredApiConfig.novelaiSettings) localStorage.setItem('novelai-settings', JSON.stringify(restoredApiConfig.novelaiSettings));
+          if (restoredApiConfig.novelaiApiKey !== undefined) localStorage.setItem('novelai-api-key', restoredApiConfig.novelaiApiKey);
+          if (restoredApiConfig.novelaiModel !== undefined) localStorage.setItem('novelai-model', restoredApiConfig.novelaiModel);
+          if (restoredApiConfig.novelaiEnabled !== undefined) localStorage.setItem('novelai-enabled', String(restoredApiConfig.novelaiEnabled));
         }
         console.log("API 配置已强制同步到本地缓存。");
       } catch (e) {
@@ -725,7 +811,7 @@
 
     } catch (error) {
       console.error("完全导入失败:", error);
-      await showCustomAlert('导入失败', `文件应用失败: ${error.message}`);
+      await showCustomAlert('导入失败', `文件应用失败: ${escapeHTML(error.message)}`);
     } finally {
       pendingBackupData = null;
     }
@@ -784,10 +870,11 @@
       'inventory': '物品清单',
       'emails': '邮件',
       'watchTogetherPlaylist': '观影播放列表',
+        videoAttachments: '聊天视频文件',
       'mcpConnections': 'MCP连接',
       'mcpActivities': 'MCP活动记录',
       'mcpSettings': 'MCP设置',
-      'localStorage': '情侣空间数据'
+      ...backupDataLabels
     };
 
     let hasContent = false;
@@ -798,10 +885,10 @@
         let isSingleObject = false;
         
         // localStorage 是对象，显示键的数量
-        if (key === 'localStorage' && typeof backupDataContent[key] === 'object') {
+        if (['localStorage', 'browserSettings'].includes(key) && backupObject(backupDataContent[key])) {
           count = Object.keys(backupDataContent[key]).length;
           countText = `${count} 个键`;
-          isSingleObject = true; // localStorage 会覆盖现有数据
+          isSingleObject = false;
         } else {
           count = Array.isArray(backupDataContent[key]) ? backupDataContent[key].length : 1;
           countText = `${count} 条/个`;
@@ -814,7 +901,7 @@
         item.innerHTML = `
                 <div class="checkbox selected"></div>
                 <div>
-                    <span class="name">${contentSummary[key] || key} (${countText})</span>
+                    <span class="name">${escapeHTML(contentSummary[key] || key)} (${countText})</span>
                     ${isSingleObject ? '<p style="font-size: 12px; color: #ff8c00; margin: 4px 0 0;">(注意: 这将【覆盖】您当前的设置)</p>' : ''}
                 </div>
             `;
@@ -877,158 +964,16 @@
     await showCustomAlert("请稍候...", "正在合并数据，请勿关闭页面...");
 
     try {
-      // 先处理 localStorage（如果选中）
-      if (typesToMerge.includes('localStorage')) {
-        const localStorageData = dataToMerge.localStorage;
-        if (localStorageData && typeof localStorageData === 'object') {
-          console.log('正在清理并恢复情侣空间 localStorage 数据...');
-          clearCoupleSpaceLocalStorage();
-          restoreCoupleSpaceLocalStorage(localStorageData);
-        }
-      }
-
-      // 处理数据库表
-      await db.transaction('rw', db.tables, async () => {
-        for (const type of typesToMerge) {
-          // 跳过 localStorage，它已经在上面处理了
-          if (type === 'localStorage') continue;
-          
-          const data = dataToMerge[type];
-          if (!data) continue;
-
-          const table = db.table(type);
-          if (!table) {
-            console.warn(`找不到表: ${type}, 跳过...`);
-            continue;
-          }
-
-          if (Array.isArray(data)) {
-
-            console.log(`正在合并 ${data.length} 条记录到 ${type}...`);
-            await table.bulkPut(data);
-          } else if (typeof data === 'object' && data.id) {
-
-            console.log(`正在合并单条记录到 ${type}...`);
-            await table.put(data);
-          } else if (typeof data === 'object') {
-
-            console.log(`正在合并非标对象到 ${type}...`);
-            const existingData = await table.toCollection().first() || {};
-            const mergedData = {
-              ...existingData,
-              ...data
-            };
-
-
-            if (existingData.id) {
-              mergedData.id = existingData.id;
-            } else if (type === 'apiConfig' || type === 'qzoneSettings' || type === 'globalSettings' || type === 'musicLibrary' || type === 'userWallet') {
-              mergedData.id = 'main';
-            }
-
-            await table.put(mergedData);
-          }
-        }
-      });
+      const selection = Object.fromEntries(typesToMerge.map(name => [name, dataToMerge[name]]));
+      await restoreBackupData(selection);
 
       await showCustomAlert('合并成功', '数据已成功合并！应用即将刷新以应用所有更改。');
       setTimeout(() => window.location.reload(), 1500);
 
     } catch (error) {
       console.error("选择性导入失败:", error);
-      await showCustomAlert('合并失败', `文件应用失败: ${error.message}`);
+      await showCustomAlert('合并失败', `文件应用失败: ${escapeHTML(error.message)}`);
     } finally {
       pendingBackupData = null;
     }
   }
-
-
-  async function importLegacyBackup(backupData) {
-    try {
-      // 1. 先清理所有情侣空间相关的 localStorage
-      console.log('正在清理情侣空间 localStorage 数据...');
-      clearCoupleSpaceLocalStorage();
-      
-      // 2. 导入数据库
-      await db.transaction('rw', db.tables, async () => {
-        await db.chats.clear();
-        await db.worldBooks.clear();
-
-        for (const table of db.tables) {
-          await table.clear();
-        }
-
-        if (Array.isArray(backupData.chats)) await db.chats.bulkPut(backupData.chats);
-        if (Array.isArray(backupData.worldBooks)) await db.worldBooks.bulkPut(backupData.worldBooks);
-
-        if (Array.isArray(backupData.userStickers)) await db.userStickers.bulkPut(backupData.userStickers);
-        if (backupData.apiConfig) await db.apiConfig.put(backupData.apiConfig);
-        if (backupData.globalSettings) await db.globalSettings.put(backupData.globalSettings);
-
-        if (Array.isArray(backupData.personaPresets)) await db.personaPresets.bulkPut(backupData.personaPresets);
-        if (backupData.musicLibrary) await db.musicLibrary.put(backupData.musicLibrary);
-        if (backupData.qzoneSettings) await db.qzoneSettings.put(backupData.qzoneSettings);
-        if (Array.isArray(backupData.qzonePosts)) await db.qzonePosts.bulkPut(backupData.qzonePosts);
-        if (Array.isArray(backupData.qzoneAlbums)) await db.qzoneAlbums.bulkPut(backupData.qzoneAlbums);
-        if (Array.isArray(backupData.qzonePhotos)) await db.qzonePhotos.bulkPut(backupData.qzonePhotos);
-        if (Array.isArray(backupData.favorites)) await db.favorites.bulkPut(backupData.favorites);
-        if (Array.isArray(backupData.qzoneGroups)) await db.qzoneGroups.bulkPut(backupData.qzoneGroups);
-        if (Array.isArray(backupData.memories)) await db.memories.bulkPut(backupData.memories);
-        if (Array.isArray(backupData.worldBookCategories)) await db.worldBookCategories.bulkPut(backupData.worldBookCategories);
-        if (Array.isArray(backupData.apiPresets)) await db.apiPresets.bulkPut(backupData.apiPresets);
-        if (Array.isArray(backupData.soundPresets)) await db.soundPresets.bulkPut(backupData.soundPresets);
-        if (Array.isArray(backupData.shoppingProducts)) await db.shoppingProducts.bulkPut(backupData.shoppingProducts);
-        if (Array.isArray(backupData.callRecords)) await db.callRecords.bulkPut(backupData.callRecords);
-        if (Array.isArray(backupData.renderingRules)) await db.renderingRules.bulkPut(backupData.renderingRules);
-        if (Array.isArray(backupData.doubanPosts)) await db.doubanPosts.bulkPut(backupData.doubanPosts);
-        if (Array.isArray(backupData.stickerCategories)) await db.stickerCategories.bulkPut(backupData.stickerCategories);
-        if (Array.isArray(backupData.appearancePresets)) await db.appearancePresets.bulkPut(backupData.appearancePresets);
-        if (Array.isArray(backupData.customWidgetPackages)) await db.customWidgetPackages.bulkPut(backupData.customWidgetPackages);
-        if (Array.isArray(backupData.customWidgetInstances)) await db.customWidgetInstances.bulkPut(backupData.customWidgetInstances);
-        if (Array.isArray(backupData.presets)) await db.presets.bulkPut(backupData.presets);
-        if (Array.isArray(backupData.presetCategories)) await db.presetCategories.bulkPut(backupData.presetCategories);
-        if (Array.isArray(backupData.npcs)) await db.npcs.bulkPut(backupData.npcs);
-
-        // 新增的表
-        if (Array.isArray(backupData.stickerVisionCache)) await db.stickerVisionCache.bulkPut(backupData.stickerVisionCache);
-        if (Array.isArray(backupData.shoppingCategories)) await db.shoppingCategories.bulkPut(backupData.shoppingCategories);
-        if (Array.isArray(backupData.customAvatarFrames)) await db.customAvatarFrames.bulkPut(backupData.customAvatarFrames);
-        if (Array.isArray(backupData.readingLibrary)) await db.readingLibrary.bulkPut(backupData.readingLibrary);
-        if (Array.isArray(backupData.quickReplies)) await db.quickReplies.bulkPut(backupData.quickReplies);
-        if (Array.isArray(backupData.quickReplyCategories)) await db.quickReplyCategories.bulkPut(backupData.quickReplyCategories);
-        if (Array.isArray(backupData.npcGroups)) await db.npcGroups.bulkPut(backupData.npcGroups);
-        if (Array.isArray(backupData.naiPresets)) await db.naiPresets.bulkPut(backupData.naiPresets);
-        if (Array.isArray(backupData.grAuthors)) await db.grAuthors.bulkPut(backupData.grAuthors);
-        if (Array.isArray(backupData.grStories)) await db.grStories.bulkPut(backupData.grStories);
-        if (backupData.userWallet) await db.userWallet.put(backupData.userWallet);
-        if (Array.isArray(backupData.userTransactions)) await db.userTransactions.bulkPut(backupData.userTransactions);
-        if (Array.isArray(backupData.funds)) await db.funds.bulkPut(backupData.funds);
-        if (Array.isArray(backupData.auctions)) await db.auctions.bulkPut(backupData.auctions);
-        if (Array.isArray(backupData.inventory)) await db.inventory.bulkPut(backupData.inventory);
-        if (Array.isArray(backupData.emails)) await db.emails.bulkPut(backupData.emails);
-        if (Array.isArray(backupData.mailThreads)) await db.mailThreads.bulkPut(backupData.mailThreads);
-        if (Array.isArray(backupData.mailContacts)) await db.mailContacts.bulkPut(backupData.mailContacts);
-        if (Array.isArray(backupData.mailAccounts)) await db.mailAccounts.bulkPut(backupData.mailAccounts);
-        if (Array.isArray(backupData.mailEvents)) await db.mailEvents.bulkPut(backupData.mailEvents);
-        if (Array.isArray(backupData.mailPublicBoxes)) await db.mailPublicBoxes.bulkPut(backupData.mailPublicBoxes);
-        if (backupData.mailSettings) await db.mailSettings.put(backupData.mailSettings);
-        if (Array.isArray(backupData.watchTogetherPlaylist)) await db.watchTogetherPlaylist.bulkPut(backupData.watchTogetherPlaylist);
-        if (Array.isArray(backupData.mcpConnections)) await db.mcpConnections.bulkPut(sanitizeMcpConnectionsForBackup(backupData.mcpConnections));
-        if (Array.isArray(backupData.mcpActivities)) await db.mcpActivities.bulkPut(backupData.mcpActivities);
-        if (backupData.mcpSettings) await db.mcpSettings.put(backupData.mcpSettings);
-      });
-      
-      // 3. 如果备份中有 localStorage 数据，则恢复
-      if (backupData.localStorage) {
-        console.log('正在恢复情侣空间 localStorage 数据...');
-        restoreCoupleSpaceLocalStorage(backupData.localStorage);
-      } else {
-        console.log('备份中没有 localStorage 数据（可能是旧版备份），已清理情侣空间数据');
-      }
-      
-    } catch (error) {
-      throw new Error(`旧版备份数据写入数据库失败: ${error.message}`);
-    }
-  }
-
-

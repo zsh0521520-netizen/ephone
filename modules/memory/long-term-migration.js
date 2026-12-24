@@ -22,6 +22,7 @@
       const addedMemory = {
         content: content.trim(),
         timestamp: Date.now(),
+        ...window.StoryTime?.stamp(targetChatForMemory),
         source: 'manual'
       };
       targetChatForMemory.longTermMemory.push(addedMemory);
@@ -39,6 +40,7 @@
     const memory = authorChat.longTermMemory[memoryIndex];
     const newContent = await showCustomPrompt('编辑记忆', '请修改记忆要点：', memory.content, 'textarea');
     if (newContent && newContent.trim()) {
+      if (memory.content!==newContent.trim()) memory.bodyEdited = true;
       memory.content = newContent.trim();
       await db.chats.put(authorChat);
       renderLongTermMemoryList();
@@ -132,7 +134,7 @@
         updateProgress(batchIndex + 1, totalBatches, totalEntriesExtracted);
 
         const formattedMemories = batchMemories.map((mem, index) => {
-          const date = new Date(mem.timestamp);
+          const date = new Date(mem.storyTime ?? mem.timestamp);
           const dateStr = date.toLocaleString('zh-CN', {
             year: 'numeric', month: '2-digit', day: '2-digit',
             hour: '2-digit', minute: '2-digit', hour12: false
@@ -141,21 +143,23 @@
         }).join('\n');
 
         const timeRangeStr = `长期记忆库 第 ${batchIndex + 1}/${totalBatches} 批 (共 ${batchMemories.length} 条)`;
-        const systemPrompt = window.structuredMemoryManager.buildSummaryPrompt(chat, formattedMemories, timeRangeStr);
+        const systemPrompt = await (window.structuredMemoryManager.buildSummaryPromptForRequest || window.structuredMemoryManager.buildSummaryPrompt).call(window.structuredMemoryManager, chat, formattedMemories, timeRangeStr);
 
         try {
           let isGemini = proxyUrl.includes('generativelanguage');
           let geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, [{ role: 'user', content: '请将以上长期记忆全部提取为结构化记忆条目。' }]);
 
+          const apiTrace = globalThis.ApiCallInspector?.step(null, "把旧长期记忆转为结构化记忆", { path: "记忆 → 长期记忆", chat });
           const response = isGemini
-            ? await fetch(geminiConfig.url, geminiConfig.data)
+            ? await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace })
             : await fetch(`${proxyUrl}/v1/chat/completions`, {
+                apiTrace,
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
                 body: JSON.stringify({
                   model,
                   messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: '请将以上长期记忆全部提取为结构化记忆条目。' }],
-                  temperature: 0.3
+                  temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.3
                 })
               });
 

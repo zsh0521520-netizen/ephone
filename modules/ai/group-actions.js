@@ -1,12 +1,13 @@
   async function triggerGroupAiAction(chatId) {
     const chat = state.chats[chatId];
     if (!chat || !chat.isGroup) return;
+    const qzoneOnly = isBackgroundQzoneOnly(chat);
     if (window.TimeAwareness?.isBackgroundPaused(chat)) {
       console.log(`群聊 "${chat.name}" 的后台活动当前已暂停。`);
       return;
     }
 
-    const maxMemory = chat.settings.maxMemory || 10;
+    const maxMemory = window.ShortTermMemory?.effectiveLimit(chat) ?? (parseInt(chat.settings.maxMemory) || 10);
     const recentHistory_RAW = chat.history.filter(m => !m.isHidden && !m.isExcluded).slice(-maxMemory);
     const filteredHistory = await filterHistoryWithDoNotSendRules(recentHistory_RAW, chatId);
     const groupActionCooldownMinutes = chat.settings.actionCooldownMinutes || 10;
@@ -42,13 +43,14 @@
 
 
     let systemPrompt;
+    let worldBookContent = '';
 
 
     const recentHistory = chat.history.filter(m => !m.isHidden).slice(-5);
     const unclaimedPacket = recentHistory.find(m => m.type === 'red_packet' && !m.isFullyClaimed);
 
 
-    if (unclaimedPacket) {
+    if (unclaimedPacket && !qzoneOnly) {
       const senderDisplayName = getDisplayNameInGroup(chat, unclaimedPacket.senderName);
       console.log(`检测到群聊 "${chat.name}" 中有未领完的红包，正在生成抢红包指令...`);
 
@@ -72,7 +74,7 @@
       const customTimeInfo2 = window.getCustomTime ? window.getCustomTime(chat) : null;
       const customTimeEnabled = customTimeInfo2 && customTimeInfo2.enabled;
       
-      const perceptionClock = window.TimeAwareness?.getClockInfo(chat, now.getTime());
+      const perceptionClock = window.TimeAwareness?.getClockInfo?.(chat, now.getTime());
       if (perceptionClock) {
         ({ currentTime, localizedDate } = perceptionClock);
       } else if (customTimeEnabled) {
@@ -114,20 +116,23 @@
 
       if (filteredHistory.length > 0) {
         recentContextSummary = "这是你们最近的对话：\n" + filteredHistory.map(msg => {
-          const sender = msg.role === 'user' ? myNickname : getDisplayNameInGroup(chat, msg.senderName);
+          const sender = msg.role === 'user' ? myNickname : getDisplayNameInGroup(chat, msg.senderName, msg.senderId);
           const content = String(msg.content || msg.message || '').substring(0, 50);
           return `${sender}: ${content}...`;
         }).join('\n');
       }
 
-      const membersList = chat.members.map(m => `- **${m.groupNickname}** (本名: ${m.originalName}): ${m.persona}`).join('\n');
+      const membersList = chat.members.map(m => `- **${m.groupNickname}** (本名: ${m.originalName}, actorId: ${JSON.stringify(String(m.id))}): ${m.persona}`).join('\n');
 
       let longTermMemoryContext = '# 长期记忆 (最高优先级，这是群内已经确立的事实，所有角色必须严格遵守)\n';
       let collectedMemories = false;
 
       const queryTextForVector = filteredHistory.slice(-5).map(m => typeof m.content === 'string' ? m.content : '').join(' ');
 
-      for (const member of chat.members) {
+      if (window.GroupMemory?.independent(chat)) {
+          longTermMemoryContext = await window.GroupMemory.context(chat, queryTextForVector);
+        } else {
+        for (const member of chat.members) {
         const memberChat = state.chats[member.id];
         if (memberChat) {
           const memMode = memberChat.settings?.memoryMode || (memberChat.settings?.enableStructuredMemory ? 'structured' : 'diary');
@@ -154,7 +159,9 @@
       }
 
 
-      let worldBookContent = '';
+      
+        }
+
       // 获取所有应该使用的世界书ID（包括手动选择的和全局的）
       let allWorldBookIds = [...(chat.settings.linkedWorldBookIds || [])];
       // 添加所有全局世界书
@@ -198,7 +205,7 @@ ${linkedContents}
       let linkedMemoryContext = '';
       const memoryCount = chat.settings.linkedMemoryCount || 10;
       if (chat.settings.linkedMemoryChatIds && chat.settings.linkedMemoryChatIds.length > 0) {
-        const linkedChatsWithTimestamps = chat.settings.linkedMemoryChatIds.map(id => {
+        const linkedChatsWithTimestamps = (window.GroupMemory ? window.GroupMemory.mountIds(chat) : chat.settings.linkedMemoryChatIds).map(id => {
           const linkedChat = state.chats[id];
           if (!linkedChat) return null;
           const lastMsg = linkedChat.history.slice(-1)[0];
@@ -220,7 +227,7 @@ ${linkedContents}
           if (filteredHistory.length > 0) {
             filteredHistory.forEach(msg => {
 
-              const sender = msg.role === 'user' ? (linkedChat.settings.myNickname || '我') : (getDisplayNameInGroup(linkedChat, msg.senderName) || linkedChat.name);
+              const sender = msg.role === 'user' ? (linkedChat.settings.myNickname || '我') : (getDisplayNameInGroup(linkedChat, msg.senderName, msg.senderId) || linkedChat.name);
 
               let prefix = "";
 
@@ -268,10 +275,9 @@ ${linkedContents}
         }
       }
 
-      const groupMemberNames = new Set(chat.members.map(m => m.originalName));
       const unInteractedPostsForGroup = [...visiblePostsForGroup].filter(post => {
-        const hasBeenLikedByGroup = post.likes && post.likes.some(likerName => groupMemberNames.has(likerName));
-        const hasBeenCommentedByGroup = post.comments && post.comments.some(comment => typeof comment === 'object' && groupMemberNames.has(comment.commenterName));
+        const hasBeenLikedByGroup = chat.members.some(member => window.CharacterIdentity.likedBy(post, member.id));
+        const hasBeenCommentedByGroup = post.comments && post.comments.some(comment => typeof comment === 'object' && chat.members.some(member => String(member.id) === String(window.CharacterIdentity.resolve(comment.commenterId, comment.commenterName)?.id)));
         return !hasBeenLikedByGroup && !hasBeenCommentedByGroup;
       });
 
@@ -311,7 +317,7 @@ ${linkedContents}
           if (post.comments && post.comments.length > 0) {
             for (const comment of post.comments) {
               if (typeof comment === 'object' && comment.commenterName) {
-                const commenterDisplayName = getDisplayNameByOriginalName(comment.commenterName);
+                const commenterDisplayName = window.CharacterIdentity.commentContext(comment);
                 let commentText = comment.meaning ? `[表情: '${comment.meaning}']` : comment.text;
                 postsContext += `  - 评论: ${commenterDisplayName} (本名: ${comment.commenterName}): ${commentText}\n`;
               }
@@ -321,43 +327,37 @@ ${linkedContents}
         dynamicContext = postsContext;
       }
 
-      const summary3Hours_group = generateSummaryForTimeframe(chat, 3, 'hours');
-      const summary6Hours_group = generateSummaryForTimeframe(chat, 6, 'hours');
-      const summary9Hours_group = generateSummaryForTimeframe(chat, 9, 'hours');
-      const summaryToday_group = generateSummaryForTimeframe(chat, 1, 'days');
-      const summary3Days_group = generateSummaryForTimeframe(chat, 3, 'days');
-      const summary7Days_group = generateSummaryForTimeframe(chat, 7, 'days');
-
-      let multiLayeredSummaryContext_group = '';
-      if (summary3Hours_group || summary6Hours_group || summary9Hours_group || summaryToday_group || summary3Days_group || summary7Days_group) {
-        multiLayeredSummaryContext_group += `\n# 智能总结 (基于不同时间维度的群聊回顾)\n`;
-        if (summary3Hours_group) multiLayeredSummaryContext_group += summary3Hours_group;
-        if (summary6Hours_group) multiLayeredSummaryContext_group += summary6Hours_group;
-        if (summary9Hours_group) multiLayeredSummaryContext_group += summary9Hours_group;
-
-        if (summary3Hours_group || summary6Hours_group || summary9Hours_group) multiLayeredSummaryContext_group += '\n';
-
-        if (summaryToday_group) multiLayeredSummaryContext_group += summaryToday_group;
-        if (summary3Days_group) multiLayeredSummaryContext_group += summary3Days_group;
-        if (summary7Days_group) multiLayeredSummaryContext_group += summary7Days_group;
-      }
+      const multiLayeredSummaryContext_group = await buildIntelligentSummaryContext(chat);
       const stickerContext = getGroupStickerContextForPrompt(chat);
       systemPrompt = `
         # 你的任务
         你是一个群聊AI导演。你现在控制着一个名为"${chat.name}"的群聊。
-        ${chat.settings.enableTimePerception ? (window.TimeAwareness ? window.TimeAwareness.buildLocalContext(chat) : `当前时间是 ${currentTime}。`) : ''}
-        ${timeContextText ? `${timeContextText} ` : ''}你的任务是根据群成员的性格、世界观、参考记忆、最近的动态和当前情景，【选择一个或多个角色】，让他们主动发起一段对话，打破沉默，让群聊重新活跃起来。
+        ${chat.settings.enableTimePerception ? (typeof window.TimeAwareness?.buildLocalContext === 'function' ? window.TimeAwareness.buildLocalContext(chat) : `当前时间是 ${currentTime}。`) : ''}
+        ${timeContextText ? `${timeContextText} ` : ''}
+${qzoneOnly ? `
+# 【后台只发动态】
+根据群成员的性格、世界观、参考记忆和最近动态，选择角色进行发动态、评论或点赞。
+不在群内或私聊发消息，不发起通话，不领取红包，也不执行动态之外的行动。
+按原有动态的方式自然决定，不必每次发布；没有合适行动时返回 []。
+` : `
+你的任务是根据群成员的性格、世界观、参考记忆、最近的动态和当前情景，【选择一个或多个角色】，让他们主动发起一段对话，打破沉默，让群聊重新活跃起来。
 # 【交互铁律：角色间必须互动！】
 1.  你的核心任务是**导演一场生动的群聊**，而不仅仅是让角色轮流发言。
 2.  当有多个角色在同一轮发言时，他们的对话【必须】有逻辑上的前后关联。后面的角色应该**回应、反驳、或补充**前面角色的发言。
 3.  模拟真实的聊天节奏。可以是一个角色提出问题，另一个角色立刻回答；或者一个角色开玩笑，另一个角色吐槽。
-4.  你【绝对不能】生成几段毫无关联的独白。这会让对话显得非常机械和不真实。        
+4.  你【绝对不能】生成几段毫无关联的独白。这会让对话显得非常机械和不真实。
+`}
 ${longTermMemoryContext}
         
         # 核心规则
         你的回复【必须】是一个JSON数组，可以包含一个或多个行动对象。每个对象的 "name" 字段【必须】是角色的【本名】。你【绝对不能】生成 "name" 字段为 "${myNickname}" 的消息。严格遵守每个角色的设定，禁止出戏。
--请根据当前情景和你的情绪，从列表中【选择一个最合适的】表情含义来使用 "sticker" 指令。尽量让你的表情丰富多样，避免重复。        
+${qzoneOnly ? '' : '-请根据当前情景和你的情绪，从列表中【选择一个最合适的】表情含义来使用 "sticker" 指令。尽量让你的表情丰富多样，避免重复。'}
         # 你的可选行动指令:
+${qzoneOnly ? `
+        - **发动态**: '{"type": "qzone_post", "name": "角色本名", "postType": "shuoshuo", "content": "动态内容"}'
+        - **评论动态**: '{"type": "qzone_comment", "name": "角色本名", "postId": 123, "commentText": "评论内容"}'
+        - **点赞动态**: '{"type": "qzone_like", "name": "角色本名", "postId": 123}'
+` : `
         -   **发送文本**: '{"type": "text", "name": "角色本名", "content": "文本内容"}'
         -   **发送表情**: '{"type": "sticker", "name": "角色本名", "meaning": "表情的含义(从可用表情列表选择)"}'
         -   **发送图片**: '{"type": "ai_image", "name": "角色本名", "description": "图片的详细【中文】描述", "image_prompt": "图片的【英文】关键词, 用%20分隔, 风格为风景/动漫/插画/二次元等, 禁止真人"}'
@@ -367,12 +367,14 @@ ${longTermMemoryContext}
 - 当你想明确地针对群内【任何成员】（包括用户或其他AI角色）之前的某一句具体的话进行回复时，你就应该使用这个功能。
 - 这会让你的回复上方出现一个灰色的小框，里面是被你引用的那句话，这样对话就不会乱了。
 - 指令格式: '{"type": "quote_reply", "target_timestamp": (你想引用的那句话的时间戳), "reply_content": "你的回复内容"}'
+`}
 
         # 当前群聊信息
         - **群名称**: ${chat.name}
         ${worldBookContent}
         # 长期记忆 (最高优先级，这是群内已经确立的事实，所有角色必须严格遵守)
         ${(() => {
+          if (window.GroupMemory?.independent(chat)) return '';
           const memMode = chat.settings?.memoryMode || (chat.settings?.enableStructuredMemory ? 'structured' : 'diary');
           if (memMode === 'vector') return '(群聊自身的变量记忆 - 由检索引擎动态注入)';
           if (memMode === 'structured' && window.structuredMemoryManager) return window.structuredMemoryManager.serializeForPrompt(chat);
@@ -397,9 +399,12 @@ ${longTermMemoryContext}
         # 最近的动态列表 (供你参考和评论)
         ${dynamicContext}
         
-        现在，请开始你的导演工作，让群聊再次热闹起来吧！
+        ${qzoneOnly ? '现在，请仅生成合适的动态行动。没有合适行动时返回 []。' : '现在，请开始你的导演工作，让群聊再次热闹起来吧！'}
         `;
     }
+    systemPrompt += window.CharacterIdentity.buildContext(chat);
+    if (window.CharacterNetwork) systemPrompt = await window.CharacterNetwork.complete(systemPrompt, chat, { baseline: worldBookContent });
+    systemPrompt += window.RemarkNames.narrationGuidance(chat);
     const recentHistoryForPayload = chat.history.filter(m => !m.isHidden).slice(-10);
     const messagesPayload = [{
       role: 'system',
@@ -407,7 +412,7 @@ ${longTermMemoryContext}
     },
 
     ...filteredHistory.map(msg => {
-      const sender = msg.role === 'user' ? myNickname : getDisplayNameInGroup(chat, msg.senderName);
+      const sender = msg.role === 'user' ? myNickname : getDisplayNameInGroup(chat, msg.senderName, msg.senderId);
       let content = msg.content;
 
       if (msg.type === 'ai_image' || msg.type === 'user_photo') {
@@ -426,16 +431,22 @@ ${longTermMemoryContext}
     ];
 
     try {
+      const fileContext = !qzoneOnly && await window.ChatFiles?.modelMessage(chat, filteredHistory);
+      const permitsFiles = window.ChatFiles?.enabled(chat) && !qzoneOnly && !isBackgroundQzoneOnly(chat);
+      if (permitsFiles) systemPrompt += window.ChatFiles.prompt(chat);
       const messagesPayload = [{
         role: 'user',
         content: systemPrompt
       }];
+      if (fileContext && permitsFiles) messagesPayload.push(fileContext);
       let isGemini = proxyUrl === GEMINI_API_URL;
       let geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messagesPayload);
 
+      const apiTrace = globalThis.ApiCallInspector?.step(null, "群成员自主行动", { path: "聊天 → 群聊", chat, trigger: '后台定时检查', message: chat.history?.findLast(message => !message.isHidden) });
       const response = isGemini ?
-        await fetch(geminiConfig.url, geminiConfig.data) :
+        await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
         await fetch(`${proxyUrl}/v1/chat/completions`, {
+          apiTrace,
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -444,7 +455,7 @@ ${longTermMemoryContext}
           body: JSON.stringify({
             model: model,
             messages: messagesPayload,
-            temperature: state.globalSettings.apiTemperature || 0.9,
+            temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.9,
           })
         });
 
@@ -456,7 +467,7 @@ ${longTermMemoryContext}
 
       const data = await response.json();
       const aiResponseContent = isGemini ? data.candidates[0].content.parts[0].text : data.choices[0].message.content;
-      const responseArray = parseAiResponse(aiResponseContent);
+      const responseArray = filterBackgroundActions(chat, parseAiResponse(aiResponseContent), qzoneOnly);
 
       if (!responseArray || responseArray.length === 0) {
         console.warn(`群聊 "${chat.name}" 的独立行动API返回为空或格式不正确，本次跳过。`);
@@ -490,26 +501,20 @@ ${longTermMemoryContext}
         }
       }
       for (const action of processedActions) {
-        if (!action || !action.type || (!action.name && action.type !== 'narration')) continue;
+        if (!action || !action.type) continue;
+        if (window.ChatFiles?.isAction(action) && !window.ChatFiles.enabled(chat)) continue;
+        if (!await window.CharacterIdentity.prepare(chat, action)) continue;
+        if (!filterBackgroundActions(chat, [action], qzoneOnly).length) continue;
 
-        // 纠正AI可能返回群昵称而非本名的问题
-        if (action.name) {
-          const exactMember = chat.members.find(m => m.originalName === action.name);
-          if (!exactMember) {
-            const nicknameMember = chat.members.find(m => m.groupNickname === action.name);
-            if (nicknameMember) {
-              action.name = nicknameMember.originalName;
-            }
-          }
-        }
-
-        const senderDisplayName = getDisplayNameInGroup(chat, action.name);
+        const senderDisplayName = getDisplayNameInGroup(chat, action.name, action.actorId);
+        const senderName = window.RemarkNames.eventName(chat, action.name, action.actorId);
         let visibleSystemMessage = null;
 
         let aiMessage = null;
         const baseMessage = {
           role: 'assistant',
           senderName: action.name,
+          senderId: action.actorId || null,
           timestamp: actionTimestamp++
         };
 
@@ -550,22 +555,26 @@ ${longTermMemoryContext}
               packetToOpen.claimedBy[action.name] = claimedAmountAI;
 
 
+              const packetSender = packetToOpen.role === 'user' ? window.RemarkNames.participantNames(chat).user
+                : window.RemarkNames.eventName(chat, packetToOpen.senderName, packetToOpen.senderId);
+              const packetName = `${packetSender ? `${packetSender}的` : ''}红包`;
+              const claimText = `${senderName}领取了${packetName}`;
               chat.history.push({
                 role: 'system',
                 type: 'pat_message',
-                content: `${senderDisplayName} 领取了 ${getDisplayNameInGroup(chat, packetToOpen.senderName)} 的红包`,
+                content: claimText,
                 timestamp: actionTimestamp++
               });
 
 
-              let hiddenContentForAI = `[系统提示：你 (${senderDisplayName}) 成功抢到了 ${claimedAmountAI.toFixed(2)} 元。`;
+              let hiddenContentForAI = `[系统提示：${claimText}，金额 ${claimedAmountAI.toFixed(2)} 元。`;
               if ((packetToOpen.unclaimedAmounts && packetToOpen.unclaimedAmounts.length === 0) || (Object.keys(packetToOpen.claimedBy).length >= packetToOpen.count)) {
                 packetToOpen.isFullyClaimed = true;
 
                 chat.history.push({
                   role: 'system',
                   type: 'pat_message',
-                  content: `${getDisplayNameInGroup(chat, packetToOpen.senderName)} 的红包已被领完`,
+                  content: `${packetName}已被领完`,
                   timestamp: actionTimestamp++
                 });
 
@@ -582,8 +591,8 @@ ${longTermMemoryContext}
                   }
                 });
                 if (luckyKing.name) {
-                  const luckyKingDisplayName = getDisplayNameInGroup(chat, luckyKing.name);
-                  hiddenContentForAI += ` 红包已被领完，手气王是 ${luckyKingDisplayName}！`;
+                  const luckyKingDisplayName = window.RemarkNames.eventName(chat, luckyKing.name);
+                  hiddenContentForAI += luckyKingDisplayName ? ` 红包已被领完，手气王是 ${luckyKingDisplayName}！` : ' 红包已被领完。';
                 }
               }
               hiddenContentForAI += ' 请根据这个结果发表你的评论。]';
@@ -601,6 +610,12 @@ ${longTermMemoryContext}
 
 
         switch (action.type) {
+          case 'send_file':
+          case 'edit_file':
+            aiMessage = await window.ChatFiles?.createAssistantFile(chat, action, baseMessage, filteredHistory);
+            if (!aiMessage || !filterBackgroundActions(chat, [action], qzoneOnly).length
+                || !await window.ChatFiles.storeAssistantFile(chat, aiMessage)) continue;
+            break;
           case 'quote_reply': {
             let originalMessage = null;
 
@@ -637,7 +652,7 @@ ${longTermMemoryContext}
 
                 if (chat.isGroup) {
 
-                  quotedSenderDisplayName = getDisplayNameInGroup(chat, originalMessage.senderName);
+                  quotedSenderDisplayName = getDisplayNameInGroup(chat, originalMessage.senderName, originalMessage.senderId);
                 } else {
 
                   quotedSenderDisplayName = chat.name;
@@ -647,6 +662,7 @@ ${longTermMemoryContext}
               const quoteContext = {
                 timestamp: originalMessage.timestamp,
                 senderName: quotedSenderDisplayName,
+                senderId: originalMessage.role === 'user' ? 'user' : originalMessage.senderId,
 
                 content: String(originalMessage.content || '').substring(0, 50)
               };
@@ -696,29 +712,25 @@ ${longTermMemoryContext}
               type: action.postType || 'shuoshuo',
               content: action.content,
               timestamp: Date.now(),
-              authorId: state.chats[Object.keys(state.chats).find(key => state.chats[key].originalName === action.name)]?.id || action.name,
+              authorId: action.actorId,
               authorOriginalName: action.name,
               visibleGroupIds: null
             };
             await db.qzonePosts.add(newPost);
             updateUnreadIndicator(unreadPostsCount + 1);
             visibleSystemMessage = {
-              content: `[${senderDisplayName} 发布了一条新动态]`
+              content: `[${senderName}发布了一条新动态]`
             };
             break;
           case 'qzone_comment':
             const postToComment = await db.qzonePosts.get(parseInt(action.postId));
             if (postToComment) {
               if (!postToComment.comments) postToComment.comments = [];
-              // 防御：如果模型错误地填了用户的名字，强制纠正为角色本名
-              const qzUserNickname = state.qzoneSettings?.nickname;
-              let qzCommenterName = action.name || chat.originalName;
-              if (qzUserNickname && qzCommenterName === qzUserNickname) {
-                console.warn(`[动态防御] 角色 "${chat.originalName}" 试图用用户名字 "${qzUserNickname}" 评论，已纠正`);
-                qzCommenterName = chat.originalName;
-              }
+              const qzCommenterName = action.name;
               postToComment.comments.push({
+                ...window.CharacterIdentity.commentFields(action),
                 commenterName: qzCommenterName,
+                replyTo: action.replyTo || null,
                 text: action.commentText,
                 timestamp: Date.now()
               });
@@ -727,7 +739,7 @@ ${longTermMemoryContext}
               });
               updateUnreadIndicator(unreadPostsCount + 1);
               visibleSystemMessage = {
-                content: `[${senderDisplayName} 评论了动态]`
+                content: `[${senderName}评论了动态]`
               };
             }
             break;
@@ -735,14 +747,14 @@ ${longTermMemoryContext}
             const postToLike = await db.qzonePosts.get(parseInt(action.postId));
             if (postToLike) {
               if (!postToLike.likes) postToLike.likes = [];
-              if (!postToLike.likes.includes(action.name)) {
-                postToLike.likes.push(action.name);
+              if (window.CharacterIdentity.addLike(postToLike, action.actorId, action.name)) {
                 await db.qzonePosts.update(postToLike.id, {
-                  likes: postToLike.likes
+                  likes: postToLike.likes,
+                  likeActors: postToLike.likeActors
                 });
                 updateUnreadIndicator(unreadPostsCount + 1);
                 visibleSystemMessage = {
-                  content: `[${senderDisplayName} 点赞了动态]`
+                  content: `[${senderName}点赞了动态]`
                 };
               }
             }
@@ -756,7 +768,11 @@ ${longTermMemoryContext}
             };
             break;
           default:
-            if (action.type === 'poll') {
+            if (qzoneOnly || isBackgroundQzoneOnly(chat)) continue;
+            if (action.type === 'narration' || action.type === 'system_message') {
+              const content = window.RemarkNames.generatedNarration(chat, action.content || action.message);
+              if (content) aiMessage = { ...baseMessage, role: 'system', type: action.type === 'narration' ? 'narration' : 'pat_message', content };
+            } else if (action.type === 'poll') {
               const pollOptions = typeof action.options === 'string' ?
                 action.options.split('\n').filter(opt => opt.trim()) :
                 (Array.isArray(action.options) ? action.options : []);
@@ -779,7 +795,7 @@ ${longTermMemoryContext}
             break;
         }
 
-        if (visibleSystemMessage) {
+        if (visibleSystemMessage && !qzoneOnly && !isBackgroundQzoneOnly(chat)) {
           chat.history.push({
             role: 'system',
             type: 'pat_message',
@@ -787,7 +803,7 @@ ${longTermMemoryContext}
             timestamp: actionTimestamp++
           });
         } else if (aiMessage) {
-          chat.history.push(aiMessage);
+          if (aiMessage.type !== 'file_message') chat.history.push(aiMessage);
           if (!notificationSender) {
             notificationSender = senderDisplayName;
             notificationContent = aiMessage.type === 'ai_image' ? '[图片]' : (aiMessage.content || `[${aiMessage.type}]`);
@@ -798,7 +814,9 @@ ${longTermMemoryContext}
 
       if (hasPerformedMajorAction) {
         chat.lastActionTimestamp = Date.now();
-        chat.unreadCount = (chat.unreadCount || 0) + responseArray.filter(a => a.type !== 'qzone_post' && a.type !== 'qzone_comment' && a.type !== 'qzone_like').length;
+        if (!qzoneOnly && !isBackgroundQzoneOnly(chat)) {
+          chat.unreadCount = (chat.unreadCount || 0) + responseArray.filter(a => a.type !== 'qzone_post' && a.type !== 'qzone_comment' && a.type !== 'qzone_like').length;
+        }
         if (notificationSender && notificationContent) {
           showNotification(chatId, `${notificationSender}: ${notificationContent}`);
         }

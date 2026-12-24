@@ -41,6 +41,7 @@
 
 
   async function switchToCharacterPhone(characterId) {
+    if (activeCharacterId !== characterId) leaveCPhoneQQ();
     activeCharacterId = characterId;
     console.log(`已切换到角色 ${characterId} 的手机`);
 
@@ -63,7 +64,7 @@
 
 
   function switchToMyPhone() {
-    window.invalidateCPhoneConversationRender?.();
+    leaveCPhoneQQ();
     activeCharacterId = null;
     console.log("已返回我的手机");
     showScreen('home-screen');
@@ -286,9 +287,7 @@
   }
   function switchToCharScreen(screenId) {
     const currentScreen = document.querySelector('.char-screen.active');
-    if (currentScreen?.id === 'char-qq-conversation-screen' && screenId !== 'char-qq-conversation-screen') {
-      window.invalidateCPhoneConversationRender?.();
-    }
+    if (isCPhoneQQScreen(currentScreen?.id) && !isCPhoneQQScreen(screenId)) leaveCPhoneQQ();
     document.querySelectorAll('.char-screen').forEach(s => s.classList.remove('active'));
     document.getElementById(screenId).classList.add('active');
   }
@@ -391,8 +390,8 @@
 
     switch (appName) {
       case 'qq':
-        renderCharSimulatedQQ();
         switchToCharScreen('char-qq-screen');
+        renderCharSimulatedQQ();
         break;
       case 'album':
         renderCharAlbum();

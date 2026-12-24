@@ -139,13 +139,16 @@
       let totalCompressedSize = 0;
 
       // --- 字符串强制切片上传 (彻底解决单条大记录超限问题) ---
-      const uploadChunk = async (chunkStr, pIndex) => {
+      const backupId = createCloudBackupId();
+      const uploadChunk = async (chunkStr, pIndex, lastPart = false) => {
         const fileContentObj = {
           version: 6,
           timestamp: Date.now(),
           type: 'text_stream_slice',
           compression: 'gzip',
           part: pIndex,
+          backupId,
+          lastPart,
           data: chunkStr
         };
 
@@ -205,29 +208,25 @@
 
       // --- 3. 流式生成完整 JSON 并自动分片 ---
       await writeToStream('{\n"version": 3,\n"timestamp": ' + Date.now() + ',\n"data": {\n');
-      const tablesToBackup = db.tables.filter(t => t.name !== 'mcpSecrets').map(t => t.name);
+      const includeHistory = cloudBackupIncludesCallHistory();
+      const tablesToBackup = Object.entries(getBackupTables(includeHistory));
 
       for (let i = 0; i < tablesToBackup.length; i++) {
-        const tableName = tablesToBackup[i];
+        const [tableName, table] = tablesToBackup[i];
         await writeToStream(`"${tableName}": [\n`);
         
         let isFirstRecord = true;
-        const totalCount = await db.table(tableName).count();
+        const totalCount = await table.count();
         
         if (totalCount > 0) {
           let offset = 0;
           while (offset < totalCount) {
-            const batch = await db.table(tableName).offset(offset).limit(DB_BATCH_SIZE).toArray();
+            const batch = await table.offset(offset).limit(DB_BATCH_SIZE).toArray();
             for (const record of batch) {
               if (!isFirstRecord) {
                 await writeToStream(',\n');
               }
-              let recordToWrite = record;
-              if (tableName === 'chats' && record.apiHistory) {
-                recordToWrite = { ...record };
-                delete recordToWrite.apiHistory;
-              }
-              await writeToStream(JSON.stringify(recordToWrite));
+              await writeToStream(JSON.stringify(await encodeBackupRow(tableName, record, includeHistory)));
               isFirstRecord = false;
             }
             offset += DB_BATCH_SIZE;
@@ -242,18 +241,20 @@
       }
 
       if (errors.length === 0) {
-        const coupleSpaceLocalStorage = exportCoupleSpaceLocalStorage();
+        const { localStorage: couple, browserSettings } = exportBackupStorage(true);
         await writeToStream(',\n"localStorage": ');
-        await writeToStream(JSON.stringify(coupleSpaceLocalStorage));
+        await writeToStream(JSON.stringify(couple));
+        await writeToStream(',\n"browserSettings": ');
+        await writeToStream(JSON.stringify(browserSettings));
         await writeToStream('\n}\n}');
       }
 
       // --- 4. 处理残余内容 ---
-      if (textBuffer.length > 0 && errors.length === 0) {
+      if (errors.length === 0) {
         if (activeUploads.size >= MAX_CONCURRENT_UPLOADS) {
           await Promise.race(activeUploads);
         }
-        const task = uploadChunk(textBuffer, partIndex++).catch(err => {
+        const task = uploadChunk(textBuffer, partIndex++, true).catch(err => {
           errors.push(err.message);
         });
         activeUploads.add(task);

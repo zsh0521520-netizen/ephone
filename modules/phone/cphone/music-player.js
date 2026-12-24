@@ -320,7 +320,6 @@
   window.loadMoreMyPhoneMessages = loadMoreMyPhoneMessages;
   window.setupCharPlayerControls = setupCharPlayerControls;
   window.openCharSimulatedConversation = openCharSimulatedConversation;
-  window.handleContinueRealConversationFromCPhone = handleContinueRealConversationFromCPhone;
   window.handleGenerateSimulatedAlbum = handleGenerateSimulatedAlbum;
   window.handleGenerateSimulatedBilibili = handleGenerateSimulatedBilibili;
   window.handleGenerateSimulatedDiaries = handleGenerateSimulatedDiaries;

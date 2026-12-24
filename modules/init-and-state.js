@@ -108,12 +108,15 @@ if (!window.__appBootstrapStarted) {
     const defaultGlobalSettings = {
       id: 'main',
       showStatusBar: false,
+      lockInterfaceZoom: false,
+      allowPreviewZoom: true,
       wallpaper: 'linear-gradient(135deg, #89f7fe, #66a6ff)',
       fontUrl: '',
       fontLocalData: '',
       fontScope: { all: true, homeScreen: true, qq: true, cphone: true, myphone: true, worldBook: true, douban: true, alipay: true, settings: true },
       globalFontSize: 16,
       enableThoughts: false,              // 新增：全局心声开关，默认关闭
+      enableOnlineOnlyRestriction: true,   // 全局线下关系与见面限制，角色默认跟随
       customThoughtsPromptEnabled: false,  // 自定义心声提示词开关，默认关闭
       customThoughtsPrompt: '',            // 自定义心声提示词内容，空字符串表示使用默认
       customThoughtsUIEnabled: false,      // 自定义心声外观开关，默认关闭
@@ -127,15 +130,21 @@ if (!window.__appBootstrapStarted) {
       customChatPromptOffline: '',         // 自定义线下模式提示词内容
       customChatPromptGroupOffline: '',    // 自定义群聊线下模式提示词内容
       customPromptCollections: null,       // 条目式提示词；为空时继续读取上述旧字符串
+      promptMacros: { enabled: false, offMode: 'preserve', scopes: { presets: true, worldbooks: true, prompts: true }, rules: [] },
+      modelRouteObservation: false,
+      geminiAutoRandomHead: false,
+      modelPromptCache: false,
       enableQzoneActions: false,          // 新增：全局动态开关，默认关闭
       enableViewMyPhone: false,           // 新增：全局查看User手机开关，默认关闭
       enableCrossChat: true,              // 新增：全局跨聊天消息开关（群聊↔私聊），默认开启
       promptClearMemoryOnChatClear: false, // 新增：全局清空聊天记录时是否弹窗询问一并清除长期记忆，默认关闭
       enableBackgroundActivity: false,
+      backgroundQzoneOnly: false,
       backgroundActivityInterval: 60,
       enableViewMyPhoneInBackground: false,  // 新增：后台查看用户手机开关，默认关闭
       viewMyPhoneChance: null,               // 新增：后台查看用户手机概率，null=AI自主决定，0-100=按概率触发
       blockCooldownHours: 1,
+      apiTemperatureEnabled: true,
       apiTemperature: 0.8,
       apiTopPEnabled: false,
       apiMaxTokensEnabled: false,
@@ -171,11 +180,15 @@ if (!window.__appBootstrapStarted) {
       detachStatusBar: false,
       enableMinimalChatUI: false,
       chatActionButtonsOrder: null,
+      chatHeaderButtonsOrder: null,
+      chatSelectionButtonsOrder: null,
+      messageActionsOrder: null,
       shoppingCategoryCount: 3,
       shoppingProductCount: 8,
       chatRenderWindow: 50,
       safeRenderMode: false,
       dropdownPopupMode: false,
+      memoryDialogStyle: false,
       showThoughtChainInChat: true, // 新增：是否在聊天界面显示思考气泡
       systemNotification: {
         enabled: false,
@@ -202,6 +215,10 @@ if (!window.__appBootstrapStarted) {
       ...defaultGlobalSettings,
       ...(loadedGlobalSettings || {})
     };
+    if (!Number.isFinite(state.globalSettings.apiTemperature)) {
+      state.globalSettings.apiTemperature = defaultGlobalSettings.apiTemperature;
+    }
+    window.applyInterfaceZoomSettings?.();
 
     // 确保 systemNotification 配置完整
     if (!state.globalSettings.systemNotification) {
@@ -239,21 +256,20 @@ if (!window.__appBootstrapStarted) {
     };
 
     // 仅迁移明确的官方旧默认图标。其他 URL/Base64 均属于用户自定义内容，必须保留。
-    const appIconDefaultsMigrationVersion = 1;
+    const appIconDefaultsMigrationVersion = 2;
     const savedAppIconDefaultsMigrationVersion = Number(state.globalSettings.appIconDefaultsMigrationVersion) || 0;
     if (savedAppIconDefaultsMigrationVersion < appIconDefaultsMigrationVersion) {
       const legacyDefaultAppIcons = {
-        'char-phone': new Set([
-          'https://i.postimg.cc/pXj9h20L/IMG-7275.jpg'
-        ]),
-        'douban': new Set([
-          'https://i.postimg.cc/Pq2xJN1g/IMG-7301.jpg'
-        ])
+        mcp: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'%3E%3Crect width='96' height='96' rx='22' fill='%2323272f'/%3E%3Cpath d='M26 62V38l22 13 22-13v24' fill='none' stroke='%23f5f6f7' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='26' cy='34' r='6' fill='%2359c3ff'/%3E%3Ccircle cx='48' cy='51' r='6' fill='%2368d391'/%3E%3Ccircle cx='70' cy='34' r='6' fill='%23ffcb6b'/%3E%3C/svg%3E"
       };
+      if (savedAppIconDefaultsMigrationVersion < 1) {
+        legacyDefaultAppIcons['char-phone'] = 'https://i.postimg.cc/pXj9h20L/IMG-7275.jpg';
+        legacyDefaultAppIcons.douban = 'https://i.postimg.cc/Pq2xJN1g/IMG-7301.jpg';
+      }
 
-      Object.entries(legacyDefaultAppIcons).forEach(([iconId, legacyDefaults]) => {
+      Object.entries(legacyDefaultAppIcons).forEach(([iconId, legacyDefault]) => {
         const savedIcon = state.globalSettings.appIcons[iconId];
-        if (legacyDefaults.has(savedIcon)) {
+        if (savedIcon === legacyDefault) {
           state.globalSettings.appIcons[iconId] = defaultGlobalSettings.appIcons[iconId];
         }
       });

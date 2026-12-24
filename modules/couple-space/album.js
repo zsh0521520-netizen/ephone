@@ -8,8 +8,10 @@ async function handleCoupleSpaceAlbumAiRequest(data) {
     iframe.contentWindow.postMessage({ type: 'coupleSpaceAlbumAiResult', error: true }, '*');
     return;
   }
+  const inspector = globalThis.ApiCallInspector;
+  const apiOperation = inspector?.step(null, null, { path: '情侣空间 → 相册', chat, trigger: '手动生成相册内容' });
   try {
-    const result = await generateCoupleSpaceAlbumAi(chat, data);
+    const result = await generateCoupleSpaceAlbumAi(chat, data, apiOperation);
     let imageData = null;
 
     // Try to generate image based on settings
@@ -21,7 +23,7 @@ async function handleCoupleSpaceAlbumAiRequest(data) {
         const pollinationsUrl = typeof getPollinationsImageUrl === 'function'
           ? getPollinationsImageUrl(result.imagePrompt)
           : `https://image.pollinations.ai/prompt/${encodeURIComponent(result.imagePrompt)}`;
-        const imgResp = await fetch(pollinationsUrl);
+        const imgResp = await fetch(pollinationsUrl, { apiTrace: inspector?.step(apiOperation, '生成相册图片', { endpointPath: '/prompt/[图片描述]' }) });
         if (imgResp.ok) {
           const blob = await imgResp.blob();
           imageData = await new Promise(resolve => {
@@ -33,14 +35,14 @@ async function handleCoupleSpaceAlbumAiRequest(data) {
       } catch(e) { console.error('Album Pollinations gen failed:', e); }
     } else if (genMode === 'nai' && result.imagePrompt) {
       try {
-        const naiResult = await generateNaiImageFromPrompt(result.imagePrompt, data.charId);
+        const naiResult = await generateNaiImageFromPrompt(result.imagePrompt, data.charId, undefined, inspector?.step(apiOperation, '生成相册图片'));
         if (naiResult && naiResult.base64) {
           imageData = 'data:image/png;base64,' + naiResult.base64;
         }
       } catch(e) { console.error('Album NAI gen failed:', e); }
     } else if (genMode === 'imagen' && result.imagePrompt) {
       try {
-        const imagenResult = await generateGoogleImagenFromPrompt(result.imagePrompt);
+        const imagenResult = await generateGoogleImagenFromPrompt(result.imagePrompt, inspector?.step(apiOperation, '生成相册图片'));
         if (imagenResult && imagenResult.base64) {
           imageData = 'data:image/png;base64,' + imagenResult.base64;
         }
@@ -96,7 +98,7 @@ async function generateCoupleSpaceAlbumComment(chat, data) {
   const { proxyUrl, apiKey, model } = getCoupleSpaceApiConfig();
   if (!proxyUrl || !model) throw new Error('API未配置');
 
-  const ctx = buildDiaryAiContext(chat);
+  const ctx = await buildDiaryAiContext(chat);
 
   let taskDesc = '';
   if (data.photoAuthor === 'user') {
@@ -134,17 +136,19 @@ ${ctx.memoryContext ? '# 你的记忆\n' + ctx.memoryContext : ''}
 
   const isGemini = proxyUrl === GEMINI_API_URL;
   let response;
+  const apiTrace = globalThis.ApiCallInspector?.step(null, "评论照片", { path: "情侣空间 → 相册", chat, trigger: data?.isAuto ? '自动任务' : undefined, target: { id: data?.photoId, type: "照片" } });
   if (isGemini) {
     const geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messages);
-    response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, geminiConfig.data);
+    response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, { ...geminiConfig.data, apiTrace });
   } else {
     response = await fetchCoupleSpaceWithTimeout(`${proxyUrl}/v1/chat/completions`, {
+      apiTrace,
       method: 'POST',
       headers: getCoupleSpaceRequestHeaders(apiKey),
       body: JSON.stringify({
         model,
         messages: [{ role: 'system', content: systemPrompt }, ...messages],
-        temperature: state.globalSettings.apiTemperature || 0.8,
+        temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.8,
                 top_p: state.globalSettings.apiTopP !== undefined ? state.globalSettings.apiTopP : 1.0,
                 presence_penalty: state.globalSettings.apiPresencePenalty !== undefined ? state.globalSettings.apiPresencePenalty : 0.0,
                 frequency_penalty: state.globalSettings.apiFrequencyPenalty !== undefined ? state.globalSettings.apiFrequencyPenalty : 0.0
@@ -157,11 +161,11 @@ ${ctx.memoryContext ? '# 你的记忆\n' + ctx.memoryContext : ''}
   return getGeminiResponseText(respData).replace(/^["']|["']$/g, '').trim();
 }
 
-async function generateCoupleSpaceAlbumAi(chat, data) {
+async function generateCoupleSpaceAlbumAi(chat, data, apiOperation) {
   const { proxyUrl, apiKey, model } = getCoupleSpaceApiConfig();
   if (!proxyUrl || !model) throw new Error('API未配置');
 
-  const ctx = buildDiaryAiContext(chat);
+  const ctx = await buildDiaryAiContext(chat);
 
   let recentPhotosText = '';
   if (data.recentPhotos && data.recentPhotos.length > 0) {
@@ -218,17 +222,19 @@ ${ctx.currentTime}
 
   const isGemini = proxyUrl === GEMINI_API_URL;
   let response;
+  const apiTrace = globalThis.ApiCallInspector?.step(apiOperation, '生成相册描述和标签', { path: '情侣空间 → 相册', chat });
   if (isGemini) {
     const geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messages);
-    response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, geminiConfig.data);
+    response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, { ...geminiConfig.data, apiTrace });
   } else {
     response = await fetchCoupleSpaceWithTimeout(`${proxyUrl}/v1/chat/completions`, {
+      apiTrace,
       method: 'POST',
       headers: getCoupleSpaceRequestHeaders(apiKey),
       body: JSON.stringify({
         model,
         messages: [{ role: 'system', content: systemPrompt }, ...messages],
-        temperature: state.globalSettings.apiTemperature || 0.8,
+        temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.8,
                 top_p: state.globalSettings.apiTopP !== undefined ? state.globalSettings.apiTopP : 1.0,
                 presence_penalty: state.globalSettings.apiPresencePenalty !== undefined ? state.globalSettings.apiPresencePenalty : 0.0,
                 frequency_penalty: state.globalSettings.apiFrequencyPenalty !== undefined ? state.globalSettings.apiFrequencyPenalty : 0.0
@@ -279,10 +285,12 @@ async function triggerAutoAlbumPost(charId, isTimer = false) {
   if (!chat) return false;
 
   const albumSettings = JSON.parse(localStorage.getItem('coupleAlbumSettings_' + charId) || '{}');
+  const inspector = globalThis.ApiCallInspector;
+  const apiOperation = inspector?.step(null, null, { path: '情侣空间 → 相册', chat, trigger: isTimer ? '到达相册定时设置' : '后台角色活动' });
 
   if (albumSettings.aiDecide && !isTimer) {
     try {
-      const shouldPost = await askAiIfShouldPostPhoto(chat);
+      const shouldPost = await askAiIfShouldPostPhoto(chat, apiOperation);
       if (!shouldPost) return true;
     } catch(e) {}
   }
@@ -294,7 +302,8 @@ async function triggerAutoAlbumPost(charId, isTimer = false) {
   for (let i = 0; i < postCount; i++) {
     try {
       const recentPhotos = JSON.parse(localStorage.getItem('coupleAlbum_' + charId) || '[]').slice(-10);
-      const result = await generateCoupleSpaceAlbumAi(chat, { charId, recentPhotos });
+      const photoTrace = inspector?.step(apiOperation, null, { target: { id: i + 1, type: '本轮相册生成位置' } });
+      const result = await generateCoupleSpaceAlbumAi(chat, { charId, recentPhotos }, photoTrace);
 
       let imageData = null;
       const genMode = albumSettings.imageGenMode || 'none';
@@ -304,7 +313,7 @@ async function triggerAutoAlbumPost(charId, isTimer = false) {
         const pollinationsUrl = typeof getPollinationsImageUrl === 'function'
           ? getPollinationsImageUrl(result.imagePrompt)
           : `https://image.pollinations.ai/prompt/${encodeURIComponent(result.imagePrompt)}`;
-        const imgResp = await fetch(pollinationsUrl);
+        const imgResp = await fetch(pollinationsUrl, { apiTrace: inspector?.step(photoTrace, '生成相册图片', { endpointPath: '/prompt/[图片描述]' }) });
         if (imgResp.ok) {
           const blob = await imgResp.blob();
           imageData = await new Promise(resolve => {
@@ -316,12 +325,12 @@ async function triggerAutoAlbumPost(charId, isTimer = false) {
       } catch(e) {}
     } else if (genMode === 'nai' && result.imagePrompt) {
       try {
-        const naiResult = await generateNaiImageFromPrompt(result.imagePrompt, charId);
+        const naiResult = await generateNaiImageFromPrompt(result.imagePrompt, charId, undefined, inspector?.step(photoTrace, '生成相册图片'));
         if (naiResult && naiResult.base64) imageData = 'data:image/png;base64,' + naiResult.base64;
       } catch(e) {}
     } else if (genMode === 'imagen' && result.imagePrompt) {
       try {
-        const imagenResult = await generateGoogleImagenFromPrompt(result.imagePrompt);
+        const imagenResult = await generateGoogleImagenFromPrompt(result.imagePrompt, inspector?.step(photoTrace, '生成相册图片'));
         if (imagenResult && imagenResult.base64) imageData = 'data:image/png;base64,' + imagenResult.base64;
       } catch(e) {}
     }
@@ -329,7 +338,7 @@ async function triggerAutoAlbumPost(charId, isTimer = false) {
     const newPhoto = {
       id: 'ap_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
       author: 'char',
-      timestamp: Date.now(),
+      timestamp: +(window.StoryTime?.now(charId) || new Date()), realDates:{ timestamp:Date.now() },
       description: result.description,
       imageData: imageData,
       type: imageData ? 'ai_gen' : 'text',
@@ -349,11 +358,11 @@ async function triggerAutoAlbumPost(charId, isTimer = false) {
   return successCount > 0;
 }
 
-async function askAiIfShouldPostPhoto(chat) {
+async function askAiIfShouldPostPhoto(chat, apiOperation) {
   const { proxyUrl, apiKey, model } = getCoupleSpaceApiConfig();
   if (!proxyUrl || !model) return false;
 
-  const ctx = buildDiaryAiContext(chat);
+  const ctx = await buildDiaryAiContext(chat);
 
   const prompt = `你是"${ctx.charName}"。根据你最近和"${ctx.myNickname}"的互动，判断现在是否想在相册里发一张照片。
 
@@ -368,17 +377,19 @@ ${ctx.summaryContext ? '对话总结:\n' + ctx.summaryContext : ''}
   try {
     const isGemini = proxyUrl === GEMINI_API_URL;
     let response;
+    const apiTrace = globalThis.ApiCallInspector?.step(apiOperation, '判断是否自动发照片', { path: '情侣空间 → 相册', chat });
     if (isGemini) {
       const geminiConfig = toGeminiRequestData(model, apiKey, prompt, [{ role: 'user', content: '想发照片吗？' }]);
-      response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, geminiConfig.data);
+      response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, { ...geminiConfig.data, apiTrace });
     } else {
       response = await fetchCoupleSpaceWithTimeout(`${proxyUrl}/v1/chat/completions`, {
+        apiTrace,
         method: 'POST',
         headers: getCoupleSpaceRequestHeaders(apiKey),
         body: JSON.stringify({
           model,
           messages: [{ role: 'system', content: prompt }, { role: 'user', content: '想发照片吗？' }],
-          temperature: 0.5
+          temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.5
         })
       });
     }

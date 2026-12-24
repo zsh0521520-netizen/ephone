@@ -330,7 +330,7 @@
     return 'voice.webm';
   }
 
-  async function transcribeWithCompatibleApi(blob, chat) {
+  async function transcribeWithCompatibleApi(blob, chat, apiTrace) {
     const url = chat.settings?.voiceTranscriptionUrl?.trim();
     if (!url) throw new Error('尚未填写后台转写接口');
     const wavBlob = await normalizeToWav(blob);
@@ -341,7 +341,7 @@
     const configuredKey = chat.settings?.voiceTranscriptionKey || window.state?.apiConfig?.apiKey || '';
     const apiKey = typeof getRandomValue === 'function' ? getRandomValue(configuredKey) : configuredKey;
     const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
-    const response = await fetch(url, { method: 'POST', headers, body: form });
+    const response = await fetch(url, { method: 'POST', headers, body: form, apiTrace });
     if (!response.ok) {
       let detail = `HTTP ${response.status}`;
       try {
@@ -356,7 +356,7 @@
     return String(text).trim();
   }
 
-  async function understandWithGemini(blob) {
+  async function understandWithGemini(blob, apiTrace) {
     const apiConfig = window.state?.apiConfig;
     const apiKeyValue = apiConfig?.apiKey || '';
     const apiKey = typeof getRandomValue === 'function' ? getRandomValue(apiKeyValue) : apiKeyValue;
@@ -367,6 +367,7 @@
     const dataUrl = await blobToDataUrl(wavBlob);
     const audioBase64 = String(dataUrl).split(',')[1];
     const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+      apiTrace,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ contents: [{ role: 'user', parts: [
@@ -392,13 +393,22 @@
     let mode = recording.requestedMode || getUnderstandingMode(chat, forCall);
     if (mode === 'same') mode = chat.settings?.voiceUnderstandingMode || 'auto';
     if (mode === 'auto') mode = resolveAutomaticMode(chat);
+    const trace = action => globalThis.ApiCallInspector?.step(null, action, {
+      path: forCall ? '聊天 → 通话录音' : '聊天 → 语音消息', chat,
+      target: { id: recording.startedAt, type: '录音' }
+    });
     try {
       if (mode === 'browser') {
         if (!recording.recognizedText) throw new Error(recording.recognitionError || '浏览器没有识别到文字');
         return { ...recording, text: recording.recognizedText, resolvedMode: mode, error: '' };
       }
-      if (mode === 'transcription') return { ...recording, text: await transcribeWithCompatibleApi(recording.blob, chat), resolvedMode: mode, error: '' };
-      if (mode === 'gemini') return { ...recording, text: await understandWithGemini(recording.blob), resolvedMode: mode, error: '' };
+      if (mode === 'transcription') return { ...recording, text: await transcribeWithCompatibleApi(recording.blob, chat, trace('将录音转成文字')), resolvedMode: mode, error: '' };
+      if (mode === 'fish') {
+        if (!window.fishTts) throw new Error('Fish 语音模块尚未加载，请刷新页面');
+        const wav = await normalizeToWav(recording.blob);
+        return { ...recording, text: await window.fishTts.transcribe(window.state?.apiConfig || {}, wav, undefined, trace('将录音转成文字')), resolvedMode: mode, error: '' };
+      }
+      if (mode === 'gemini') return { ...recording, text: await understandWithGemini(recording.blob, trace('识别录音内容和语气')), resolvedMode: mode, error: '' };
       return { ...recording, text: '', resolvedMode: 'none', error: '' };
     } catch (error) {
       console.error('[真实语音] 处理失败:', error);

@@ -111,9 +111,7 @@
 
       const customCssInput = document.getElementById('custom-css-input');
       customCssInput.value = customCss;
-
-
-      updateSettingsPreview();
+      customCssInput.dispatchEvent(new Event('input', { bubbles: true }));
 
     }
   }

@@ -26,6 +26,7 @@
 
 
   async function checkForUpdates() {
+    if (window.EPhoneMobileBuild) return;
 
 
 

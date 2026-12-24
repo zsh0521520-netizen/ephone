@@ -60,7 +60,7 @@ async function handleCoupleSpaceChecklistHeartRequest(data) {
   if (!chat) return;
 
   try {
-    const ctx = buildDiaryAiContext(chat);
+    const ctx = await buildDiaryAiContext(chat);
     const { proxyUrl, apiKey, model } = getCoupleSpaceApiConfig();
     if (!proxyUrl || !model) return;
 
@@ -72,17 +72,19 @@ async function handleCoupleSpaceChecklistHeartRequest(data) {
 
     const isGemini = proxyUrl === GEMINI_API_URL;
     let response;
+    const apiTrace = globalThis.ApiCallInspector?.step(null, "生成点赞留言", { path: "情侣空间 → 清单", chat, trigger: data?.isAuto ? '自动任务' : undefined, target: { id: data?.itemId, type: "条目" } });
     if (isGemini) {
       const geminiConfig = toGeminiRequestData(model, apiKey, prompt, [{ role: 'user', content: '你要点爱心吗？' }]);
-      response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, geminiConfig.data);
+      response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, { ...geminiConfig.data, apiTrace });
     } else {
       response = await fetchCoupleSpaceWithTimeout(`${proxyUrl}/v1/chat/completions`, {
+        apiTrace,
         method: 'POST',
         headers: getCoupleSpaceRequestHeaders(apiKey),
         body: JSON.stringify({
           model,
           messages: [{ role: 'system', content: prompt }, { role: 'user', content: '你要点爱心吗？' }],
-          temperature: 0.7
+          temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.7
         })
       });
     }
@@ -105,7 +107,7 @@ async function generateCoupleSpaceChecklistAi(chat, data) {
   const { proxyUrl, apiKey, model } = getCoupleSpaceApiConfig();
   if (!proxyUrl || !model) throw new Error('API未配置');
 
-  const ctx = buildDiaryAiContext(chat);
+  const ctx = await buildDiaryAiContext(chat);
 
   const clSettings = data.checklistSettings || {};
   const maxCharVisible = clSettings.visibleCharItems ?? 10;
@@ -197,17 +199,19 @@ ${ctx.currentTime}
 
   const isGemini = proxyUrl === GEMINI_API_URL;
   let response;
+  const apiTrace = globalThis.ApiCallInspector?.step(null, "生成清单条目", { path: "情侣空间 → 清单", chat, trigger: data?.isAuto ? '自动任务' : undefined, target: { id: data?.itemId, type: "条目" } });
   if (isGemini) {
     const geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messages);
-    response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, geminiConfig.data);
+    response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, { ...geminiConfig.data, apiTrace });
   } else {
     response = await fetchCoupleSpaceWithTimeout(`${proxyUrl}/v1/chat/completions`, {
+      apiTrace,
       method: 'POST',
       headers: getCoupleSpaceRequestHeaders(apiKey),
       body: JSON.stringify({
         model,
         messages: [{ role: 'system', content: systemPrompt }, ...messages],
-        temperature: state.globalSettings.apiTemperature || 0.8,
+        temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.8,
                 top_p: state.globalSettings.apiTopP !== undefined ? state.globalSettings.apiTopP : 1.0,
                 presence_penalty: state.globalSettings.apiPresencePenalty !== undefined ? state.globalSettings.apiPresencePenalty : 0.0,
                 frequency_penalty: state.globalSettings.apiFrequencyPenalty !== undefined ? state.globalSettings.apiFrequencyPenalty : 0.0
@@ -225,7 +229,7 @@ async function generateCoupleSpaceChecklistComment(chat, data) {
   const { proxyUrl, apiKey, model } = getCoupleSpaceApiConfig();
   if (!proxyUrl || !model) throw new Error('API未配置');
 
-  const ctx = buildDiaryAiContext(chat);
+  const ctx = await buildDiaryAiContext(chat);
 
   const systemPrompt = `# 你的任务
 你是"${ctx.charName}"。情侣清单里的"${data.itemTitle}"被标记为完成了。
@@ -261,17 +265,19 @@ ${ctx.currentTime}
 
   const isGemini = proxyUrl === GEMINI_API_URL;
   let response;
+  const apiTrace = globalThis.ApiCallInspector?.step(null, "评论清单条目", { path: "情侣空间 → 清单", chat, trigger: data?.isAuto ? '自动任务' : undefined, target: { id: data?.itemId, type: "条目" } });
   if (isGemini) {
     const geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messages);
-    response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, geminiConfig.data);
+    response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, { ...geminiConfig.data, apiTrace });
   } else {
     response = await fetchCoupleSpaceWithTimeout(`${proxyUrl}/v1/chat/completions`, {
+      apiTrace,
       method: 'POST',
       headers: getCoupleSpaceRequestHeaders(apiKey),
       body: JSON.stringify({
         model,
         messages: [{ role: 'system', content: systemPrompt }, ...messages],
-        temperature: state.globalSettings.apiTemperature || 0.8,
+        temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.8,
                 top_p: state.globalSettings.apiTopP !== undefined ? state.globalSettings.apiTopP : 1.0,
                 presence_penalty: state.globalSettings.apiPresencePenalty !== undefined ? state.globalSettings.apiPresencePenalty : 0.0,
                 frequency_penalty: state.globalSettings.apiFrequencyPenalty !== undefined ? state.globalSettings.apiFrequencyPenalty : 0.0
@@ -341,7 +347,7 @@ async function triggerAutoChecklistRecommend(charId, isTimer = false) {
       done: false,
       doneAt: null,
       author: 'char',
-      createdAt: Date.now(),
+      createdAt: +(window.StoryTime?.now(charId) || new Date()), realDates:{ createdAt:Date.now() },
       doneNote: '',
       hearts: { char: true },
       comments: []

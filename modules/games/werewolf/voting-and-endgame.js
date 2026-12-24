@@ -82,9 +82,10 @@
       }];
       let geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messagesForApi);
 
+      const apiTrace = globalThis.ApiCallInspector?.step(null, '决定放逐投票', { path: '游戏 → 狼人杀', target: { id: werewolfGameState.startedAt, name: werewolfGameState.currentPhase, type: '本局狼人杀' }, objects: werewolfGameState.players.map(player => ({ id: player.id, name: player.name, type: '本局玩家' })) });
       const response = isGemini ?
-        await fetch(geminiConfig.url, geminiConfig.data) :
-        await fetch(`${proxyUrl}/v1/chat/completions`, {
+        await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
+        await fetch(`${proxyUrl}/v1/chat/completions`, { apiTrace,
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -96,7 +97,7 @@
               role: 'system',
               content: systemPrompt
             }, ...messagesForApi],
-            temperature: state.globalSettings.apiTemperature || 0.8,
+            temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.8,
           })
         });
 
@@ -242,9 +243,10 @@ ${werewolfGameState.discussionLog.map(d => `${d.speaker}: ${d.content}`).join('\
       }];
       let geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messagesForApi);
 
+      const apiTrace = globalThis.ApiCallInspector?.step(null, '决定狼人夜间目标', { path: '游戏 → 狼人杀', target: { id: werewolfGameState.startedAt, name: werewolfGameState.currentPhase, type: '本局狼人杀' }, objects: werewolfGameState.players.map(player => ({ id: player.id, name: player.name, type: '本局玩家' })) });
       const response = isGemini ?
-        await fetch(geminiConfig.url, geminiConfig.data) :
-        await fetch(`${proxyUrl}/v1/chat/completions`, {
+        await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
+        await fetch(`${proxyUrl}/v1/chat/completions`, { apiTrace,
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -256,7 +258,7 @@ ${werewolfGameState.discussionLog.map(d => `${d.speaker}: ${d.content}`).join('\
               role: 'system',
               content: systemPrompt
             }, ...messagesForApi],
-            temperature: state.globalSettings.apiTemperature || 0.8,
+            temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.8,
           })
         });
 

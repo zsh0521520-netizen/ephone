@@ -121,6 +121,31 @@
                text-align: left;
            }
 
+           #video-call-main .video-call-reply-error {
+               display: flex;
+               flex-wrap: wrap;
+               align-items: center;
+               gap: 8px;
+               align-self: flex-start;
+               color: #ffc4bd;
+               background: rgba(255, 255, 255, 0.12);
+           }
+
+           .video-call-reply-error button {
+               padding: 4px 10px;
+               border: 1px solid currentColor;
+               border-radius: 8px;
+               background: transparent;
+               color: #fff;
+               font: inherit;
+               cursor: pointer;
+           }
+
+           #video-call-screen .control-btn:disabled {
+               opacity: 0.5;
+               cursor: wait;
+           }
+
            #outgoing-call-screen {
                background-color: #1c1c1e;
                color: white;
@@ -1070,6 +1095,7 @@
            }
 
            #phone-screen.dark-mode {
+               --primary-bg: #29292d;
                --secondary-bg: #1c1c1e;
                --border-color: #38383a;
                --text-primary: #ffffff;

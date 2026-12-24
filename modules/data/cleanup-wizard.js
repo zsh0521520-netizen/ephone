@@ -203,7 +203,13 @@
     await showCustomAlert("请稍候...", "正在执行清理操作，请不要关闭页面...");
 
     try {
-      await db.transaction('rw', db.tables, async () => {
+      const chats = selectedTypesForClear.includes('chat')
+        ? selectedCharsForClear
+          .filter(charId => charId !== 'user')
+          .map(charId => window.state?.chats?.[charId])
+          .filter(Boolean)
+        : [];
+      const clearSelectedData = () => db.transaction('rw', db.tables, async () => {
         for (const charId of selectedCharsForClear) {
           for (const type of selectedTypesForClear) {
             if (type === 'todo') {
@@ -274,18 +280,17 @@
               } else {
                 const chat = await db.chats.get(charId);
                 if (chat) {
+                  chat.history = [];
+                  resetVectorExtractionAfterHistoryClear(chat);
                   // 如果是群聊，只清空聊天记录，保留其他信息
                   if (chat.isGroup) {
-                    chat.history = [];
                     // 保留群设置、成员等信息
                     await db.chats.put(chat);
                     console.log(`已清空群聊 ${chat.name} 的聊天记录`);
                   } else {
                     // 单聊的处理逻辑（清空更多信息）
-                    chat.history = [];
-                    chat.heartfeltVoice = '...';
-                    chat.randomJottings = '...';
-                    chat.customThoughts = {};
+                    restartThoughtInjection(chat);
+                    setCurrentThought(chat);
                     if (Array.isArray(chat.nameHistory)) {
                       chat.nameHistory = [];
                     }
@@ -329,9 +334,8 @@
                   continue;
                 }
                 chat.thoughtsHistory = [];
-                chat.heartfeltVoice = '...';
-                chat.randomJottings = '...';
-                chat.customThoughts = {};
+                delete chat.thoughtInjectionAfter;
+                setCurrentThought(chat);
                 await db.chats.put(chat);
               }
             }
@@ -468,7 +472,10 @@
         }
       });
 
-      await loadAllDataFromDB();
+      await withVectorExtractionStoppedForHistoryClear(chats, async () => {
+        await clearSelectedData();
+        await loadAllDataFromDB();
+      });
       await renderChatList();
       const alipayScreen = document.getElementById('alipay-screen');
       if (alipayScreen && alipayScreen.classList.contains('active')) {

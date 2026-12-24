@@ -58,7 +58,7 @@ async function handleCoupleSpaceSleepHeartRequest(data) {
   const chat = state.chats[data.charId];
   if (!chat) return;
   try {
-    const ctx = buildDiaryAiContext(chat);
+    const ctx = await buildDiaryAiContext(chat);
     const { proxyUrl, apiKey, model } = getCoupleSpaceApiConfig();
     if (!proxyUrl || !model) return;
     const sleepDesc = data.sleepNote || data.wakeNote || '';
@@ -67,14 +67,16 @@ async function handleCoupleSpaceSleepHeartRequest(data) {
 请只回答 "yes" 或 "no"，不要其他内容。`;
     const isGemini = proxyUrl === GEMINI_API_URL;
     let response;
+    const apiTrace = globalThis.ApiCallInspector?.step(null, "生成点赞留言", { path: "情侣空间 → 睡眠", chat, trigger: data?.isAuto ? '自动任务' : undefined, target: { id: data?.sleepId, type: "睡眠记录" } });
     if (isGemini) {
       const geminiConfig = toGeminiRequestData(model, apiKey, prompt, [{ role: 'user', content: '你要点爱心吗？' }]);
-      response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, geminiConfig.data);
+      response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, { ...geminiConfig.data, apiTrace });
     } else {
       response = await fetchCoupleSpaceWithTimeout(`${proxyUrl}/v1/chat/completions`, {
+        apiTrace,
         method: 'POST',
         headers: getCoupleSpaceRequestHeaders(apiKey),
-        body: JSON.stringify({ model, messages: [{ role: 'system', content: prompt }, { role: 'user', content: '你要点爱心吗？' }], temperature: 0.7 })
+        body: JSON.stringify({ model, messages: [{ role: 'system', content: prompt }, { role: 'user', content: '你要点爱心吗？' }], temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.7 })
       });
     }
     if (!response.ok) return;
@@ -93,7 +95,7 @@ async function handleCoupleSpaceSleepHeartRequest(data) {
 async function generateCoupleSpaceSleepAi(chat, data) {
   const { proxyUrl, apiKey, model } = getCoupleSpaceApiConfig();
   if (!proxyUrl || !model) throw new Error('API未配置');
-  const ctx = buildDiaryAiContext(chat);
+  const ctx = await buildDiaryAiContext(chat);
   const sleepSettings = data.sleepSettings || {};
   const phase = data.phase || 'sleep';
   const maxCharVisible = sleepSettings.visibleCharSleeps ?? 10;
@@ -320,14 +322,16 @@ quality 可选值: good(睡得好) normal(一般) bad(没睡好) terrible(失眠
   const messages = [{ role: 'user', content: userMsg }];
   const isGemini = proxyUrl === GEMINI_API_URL;
   let response;
+  const apiTrace = globalThis.ApiCallInspector?.step(null, "生成睡眠记录", { path: "情侣空间 → 睡眠", chat, trigger: data?.isAuto ? '自动任务' : undefined, target: { id: data?.sleepId, type: "睡眠记录" } });
   if (isGemini) {
     const geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messages);
-    response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, geminiConfig.data);
+    response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, { ...geminiConfig.data, apiTrace });
   } else {
     response = await fetchCoupleSpaceWithTimeout(`${proxyUrl}/v1/chat/completions`, {
+      apiTrace,
       method: 'POST',
       headers: getCoupleSpaceRequestHeaders(apiKey),
-      body: JSON.stringify({ model, messages: [{ role: 'system', content: systemPrompt }, ...messages], temperature: state.globalSettings.apiTemperature || 0.8, top_p: state.globalSettings.apiTopP !== undefined ? state.globalSettings.apiTopP : 1.0, presence_penalty: state.globalSettings.apiPresencePenalty !== undefined ? state.globalSettings.apiPresencePenalty : 0.0, frequency_penalty: state.globalSettings.apiFrequencyPenalty !== undefined ? state.globalSettings.apiFrequencyPenalty : 0.0 })
+      body: JSON.stringify({ model, messages: [{ role: 'system', content: systemPrompt }, ...messages], temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.8, top_p: state.globalSettings.apiTopP !== undefined ? state.globalSettings.apiTopP : 1.0, presence_penalty: state.globalSettings.apiPresencePenalty !== undefined ? state.globalSettings.apiPresencePenalty : 0.0, frequency_penalty: state.globalSettings.apiFrequencyPenalty !== undefined ? state.globalSettings.apiFrequencyPenalty : 0.0 })
     });
   }
   if (!response.ok) throw new Error('API请求失败: ' + response.status);
@@ -339,7 +343,7 @@ quality 可选值: good(睡得好) normal(一般) bad(没睡好) terrible(失眠
 async function generateCoupleSpaceSleepComment(chat, data) {
   const { proxyUrl, apiKey, model } = getCoupleSpaceApiConfig();
   if (!proxyUrl || !model) throw new Error('API未配置');
-  const ctx = buildDiaryAiContext(chat);
+  const ctx = await buildDiaryAiContext(chat);
 
   const typeLabel = data.sleepStatus === 'completed' ? '已完成的睡眠' : '入睡';
   let sleepDesc = '';
@@ -378,14 +382,16 @@ ${ctx.currentTime}
   const messages = [{ role: 'user', content: '请评论这条睡眠动态。' }];
   const isGemini = proxyUrl === GEMINI_API_URL;
   let response;
+  const apiTrace = globalThis.ApiCallInspector?.step(null, "评论睡眠记录", { path: "情侣空间 → 睡眠", chat, trigger: data?.isAuto ? '自动任务' : undefined, target: { id: data?.sleepId, type: "睡眠记录" } });
   if (isGemini) {
     const geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messages);
-    response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, geminiConfig.data);
+    response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, { ...geminiConfig.data, apiTrace });
   } else {
     response = await fetchCoupleSpaceWithTimeout(`${proxyUrl}/v1/chat/completions`, {
+      apiTrace,
       method: 'POST',
       headers: getCoupleSpaceRequestHeaders(apiKey),
-      body: JSON.stringify({ model, messages: [{ role: 'system', content: systemPrompt }, ...messages], temperature: state.globalSettings.apiTemperature || 0.8, top_p: state.globalSettings.apiTopP !== undefined ? state.globalSettings.apiTopP : 1.0, presence_penalty: state.globalSettings.apiPresencePenalty !== undefined ? state.globalSettings.apiPresencePenalty : 0.0, frequency_penalty: state.globalSettings.apiFrequencyPenalty !== undefined ? state.globalSettings.apiFrequencyPenalty : 0.0 })
+      body: JSON.stringify({ model, messages: [{ role: 'system', content: systemPrompt }, ...messages], temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.8, top_p: state.globalSettings.apiTopP !== undefined ? state.globalSettings.apiTopP : 1.0, presence_penalty: state.globalSettings.apiPresencePenalty !== undefined ? state.globalSettings.apiPresencePenalty : 0.0, frequency_penalty: state.globalSettings.apiFrequencyPenalty !== undefined ? state.globalSettings.apiFrequencyPenalty : 0.0 })
     });
   }
   if (!response.ok) throw new Error('API请求失败: ' + response.status);
@@ -452,7 +458,7 @@ async function triggerAutoSleepPost(charId, phase, isTimer = false) {
       const newSleep = {
         id: 'sleep_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
         author: 'char',
-        sleepAt: getCoupleSpaceLocalDateKey() + 'T' + (sleepResult.sleepTime || '23:00') + ':00',
+        sleepAt: getCoupleSpaceLocalDateKey(window.StoryTime?.now(charId)) + 'T' + (sleepResult.sleepTime || '23:00') + ':00',
         wakeAt: null,
         duration: null,
         sleepNote: sleepResult.sleepNote,
@@ -462,7 +468,7 @@ async function triggerAutoSleepPost(charId, phase, isTimer = false) {
         wakeMood: null,
         quality: null,
         status: 'sleeping',
-        createdAt: Date.now(),
+        createdAt: +(window.StoryTime?.now(charId) || new Date()), realDates:{ createdAt:Date.now() },
         completedAt: null,
         hearts: { char: true },
         comments: []
@@ -488,7 +494,7 @@ async function triggerAutoSleepPost(charId, phase, isTimer = false) {
         if (Array.isArray(eventsResult)) {
           events = eventsResult.map(e => ({
             id: 'evt_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
-            time: new Date().toISOString(),
+            time: (window.StoryTime?.now(charId) || new Date()).toISOString(),
             type: e.type || 'dream',
             content: e.content || '',
             mood: e.mood || ''
@@ -503,12 +509,12 @@ async function triggerAutoSleepPost(charId, phase, isTimer = false) {
       const wakeResult = await generateCoupleSpaceSleepAi(chat, {
         charId, existingSleeps, sleepSettings: settings, phase: 'wake', currentSleep
       });
-      currentSleep.wakeAt = getCoupleSpaceLocalDateKey() + 'T' + (wakeResult.wakeTime || '07:00') + ':00';
+      currentSleep.wakeAt = getCoupleSpaceLocalDateKey(window.StoryTime?.now(charId)) + 'T' + (wakeResult.wakeTime || '07:00') + ':00';
       currentSleep.wakeNote = wakeResult.wakeNote;
       currentSleep.wakeMood = wakeResult.wakeMood;
       currentSleep.quality = wakeResult.quality;
       currentSleep.status = 'completed';
-      currentSleep.completedAt = Date.now();
+      currentSleep.completedAt = +(window.StoryTime?.now(charId) || new Date());
 
       // Calculate duration
       try {

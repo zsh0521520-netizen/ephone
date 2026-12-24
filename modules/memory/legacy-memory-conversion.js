@@ -33,10 +33,16 @@ async function performSmartMemoryConversion(chat, allItems, selectedIndices, kee
   let structuredToDelete = {};
   let longTermToDelete = [];
 
+  const inspector = globalThis.ApiCallInspector;
+  const apiOperation = inspector?.step(null, '智能转换旧记忆', { path: '记忆 → 旧记忆', chat, trigger: '手动选择旧记忆' });
   for (let batchIdx = 0; batchIdx < totalBatches; batchIdx++) {
     const startIdx = batchIdx * BATCH_SIZE;
     const endIdx = Math.min(startIdx + BATCH_SIZE, totalItems);
     const batchIndices = selectedIndices.slice(startIdx, endIdx);
+    const apiTrace = inspector?.step(apiOperation, '转换本批旧记忆', {
+      target: { id: batchIdx + 1, type: '批次' },
+      objects: batchIndices.map(index => ({ id: index + 1, type: '选中的记忆位置' }))
+    });
     const currentVm = window.vectorMemoryManager.getVariableMemory(chat);
     const fragmentCheckpoint = JSON.parse(JSON.stringify(currentVm.fragments));
     const savedSuccessCount = successCount;
@@ -100,7 +106,7 @@ async function performSmartMemoryConversion(chat, allItems, selectedIndices, kee
 # 待处理的旧记忆
 ${formattedMemories}
 
-每条输出sourceMessageIds（对应消息编号）、timeBasis（explicit/unknown）。原文中的[YYMMDD]、(YYMMDD)或[YYMM][DD]才是事件日期；外层时间可能是总结写入时间，不能当作发生日期。没有依据时memoryTime为null，不猜今天。
+每条输出sourceMessageIds（对应消息编号）、timeBasis（explicit/unknown）。原文中的[YYYYMMDD]、(YYYYMMDD)、[YYYYMM][DD] 或旧版六位日期才是事件日期；外层时间可能是总结写入时间，不能当作发生日期。没有依据时memoryTime为null，不猜今天。
 
 注意：你可以将意思重复的几条记忆合并为一条更精炼的记忆。如果没有意义的内容可以直接丢弃。请直接输出JSON数组。`;
 
@@ -109,12 +115,13 @@ ${formattedMemories}
       let data;
       if (isGemini && typeof toGeminiRequestData === 'function') {
         const geminiConfig = toGeminiRequestData(model, apiKey, prompt, [{ role: 'user', content: '请开始智能转换。' }]);
-        data = await window.MemoryExtractionSupport.requestData(geminiConfig.url, geminiConfig.data);
+        data = await window.MemoryExtractionSupport.requestData(geminiConfig.url, { ...geminiConfig.data, apiTrace });
       } else {
         data = await window.MemoryExtractionSupport.requestData(`${proxyUrl}/v1/chat/completions`, {
+          apiTrace,
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-          body: JSON.stringify({ model, messages: [{ role: 'system', content: prompt }, { role: 'user', content: '请开始智能转换。' }], temperature: 0.3 })
+          body: JSON.stringify({ model, messages: [{ role: 'system', content: prompt }, { role: 'user', content: '请开始智能转换。' }], temperature: window.state?.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.3 })
         });
       }
 
@@ -262,6 +269,8 @@ async function convertLongTermMemoryToVector(chatId) {
     return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
   };
   const monthTimestamp = (yearMonth) => {
+    const full = String(yearMonth || "").match(/^(\d{4})(\d{2})$/);
+    if (full) return new Date(Number(full[1]), Number(full[2])-1, 1, 12).getTime();
     const compact = String(yearMonth || '').match(/^(\d{2})(\d{2})$/);
     if (compact) return new Date(2000 + Number(compact[1]), Number(compact[2]) - 1, 1, 12).getTime();
     const match = String(yearMonth || '').match(/(\d{4})[-/.年](\d{1,2})/);
@@ -278,11 +287,11 @@ async function convertLongTermMemoryToVector(chatId) {
             type: 'longTerm',
             authorId: member.id,
             content: mem.content,
-            timestamp: mem.timestamp || Date.now(),
+            timestamp: mem.storyTime ?? mem.timestamp ?? Date.now(),
             categoryCode: 'E',
             mappedCategory: 'E',
             id: idx,
-            displayLabel: `[${formatDate(mem.timestamp)}] [长期记忆] (${member.groupNickname}) ` + mem.content
+            displayLabel: `[${formatDate(mem.storyTime ?? mem.timestamp)}] [长期记忆] (${member.groupNickname}) ` + mem.content
           });
         });
       }
@@ -294,11 +303,11 @@ async function convertLongTermMemoryToVector(chatId) {
         type: 'longTerm',
         authorId: chat.id,
         content: mem.content,
-        timestamp: mem.timestamp || Date.now(),
+        timestamp: mem.storyTime ?? mem.timestamp ?? Date.now(),
         categoryCode: 'E',
         mappedCategory: 'E',
         id: idx,
-        displayLabel: `[${formatDate(mem.timestamp)}] [长期记忆] ` + mem.content
+        displayLabel: `[${formatDate(mem.storyTime ?? mem.timestamp)}] [长期记忆] ` + mem.content
       });
     });
   }

@@ -57,22 +57,29 @@ function qqUndefinedFilter(content) {
 // ========== QQ主屏幕Undefined过滤器结束 ==========
 
 // ========== 货币映射配置 ==========
+// 1 单位货币折合的人民币金额。除 INR、VND 外，外币汇率取自中国外汇交易中心中间价。
+// https://www.chinamoney.com.cn/chinese/bkccpr/index.html?tab=2
+const CURRENCY_RATE_DATE = '2026-11-20';
 const CURRENCY_MAP = {
-  'China': { symbol: '¥', name: '人民币', code: 'CNY', rate: 1.0 },
-  'USA': { symbol: '$', name: '美元', code: 'USD', rate: 7.25 },
-  'Japan': { symbol: '¥', name: '日元', code: 'JPY', rate: 0.05 },
-  'UK': { symbol: '£', name: '英镑', code: 'GBP', rate: 9.15 },
-  'Europe': { symbol: '€', name: '欧元', code: 'EUR', rate: 7.8 },
-  'Austria': { symbol: '€', name: '欧元', code: 'EUR', rate: 7.8 },
-  'Korea': { symbol: '₩', name: '韩元', code: 'KRW', rate: 0.0054 },
-  'Russia': { symbol: '₽', name: '卢布', code: 'RUB', rate: 0.075 },
-  'India': { symbol: '₹', name: '卢比', code: 'INR', rate: 0.086 },
-  'Canada': { symbol: 'C$', name: '加元', code: 'CAD', rate: 5.15 },
-  'Australia': { symbol: 'A$', name: '澳元', code: 'AUD', rate: 4.65 },
-  'Singapore': { symbol: 'S$', name: '新加坡元', code: 'SGD', rate: 5.38 },
-  'Thailand': { symbol: '฿', name: '泰铢', code: 'THB', rate: 0.21 },
-  'Vietnam': { symbol: '₫', name: '越南盾', code: 'VND', rate: 0.0003 },
-  'None': { symbol: '¥', name: '人民币', code: 'CNY', rate: 1.0 } // 无国籍默认人民币
+  'China': { countryName: '中国', symbol: '¥', name: '人民币', code: 'CNY', rate: 1.0 },
+  'USA': { countryName: '美国', symbol: '$', name: '美元', code: 'USD', rate: 6.7131 },
+  'Japan': { countryName: '日本', symbol: '¥', name: '日元', code: 'JPY', rate: 0.041961 }, // 4.1961 / 100
+  'UK': { countryName: '英国', symbol: '£', name: '英镑', code: 'GBP', rate: 8.7634 },
+  'Europe': { countryName: '欧洲', symbol: '€', name: '欧元', code: 'EUR', rate: 7.3446 },
+  'Austria': { countryName: '奥地利', symbol: '€', name: '欧元', code: 'EUR', rate: 7.3446 },
+  'Korea': { countryName: '韩国', symbol: '₩', name: '韩元', code: 'KRW', rate: 0.005003252 }, // 1 / 199.87
+  'Russia': { countryName: '俄罗斯', symbol: '₽', name: '卢布', code: 'RUB', rate: 0.08155809 }, // 1 / 12.2612
+  // ECB 欧元参考汇率交叉换算：7.3388 CNY / 101.8500 INR。
+  // https://www.ecb.europa.eu/stats/exchange/eurofxref/shared/pdf/2026/11/20261120.pdf
+  'India': { countryName: '印度', symbol: '₹', name: '卢比', code: 'INR', rate: 0.07205498 },
+  'Canada': { countryName: '加拿大', symbol: 'C$', name: '加元', code: 'CAD', rate: 4.6671 },
+  'Australia': { countryName: '澳大利亚', symbol: 'A$', name: '澳元', code: 'AUD', rate: 4.4518 },
+  'Singapore': { countryName: '新加坡', symbol: 'S$', name: '新加坡元', code: 'SGD', rate: 5.1837 },
+  'Thailand': { countryName: '泰国', symbol: '฿', name: '泰铢', code: 'THB', rate: 0.1968969 }, // 1 / 5.0788
+  // 俄罗斯央行卢布汇率交叉换算：31.9461 RUB / 10,000 VND ÷ 12.2546 RUB/CNY。
+  // https://www.cbr.ru/eng/currency_base/daily/?UniDbQuery.Posted=True&UniDbQuery.To=20.11.2026
+  'Vietnam': { countryName: '越南', symbol: '₫', name: '越南盾', code: 'VND', rate: 0.0002606866 },
+  'None': { countryName: '无国籍', symbol: '¥', name: '人民币', code: 'CNY', rate: 1.0 }
 };
 
 // 获取角色的货币信息
@@ -97,7 +104,7 @@ function getCurrencyObjByCode(code) {
 
 // 生成供AI参考的汇率上下文
 function getCurrencyExchangeContext() {
-  let context = "【可用货币与参考汇率】(换算为1元人民币所需金额)：\n";
+  let context = `【可用货币与参考汇率】(${CURRENCY_RATE_DATE}，1 单位货币折合的人民币金额)：\n`;
   const addedCodes = new Set();
   for (const key in CURRENCY_MAP) {
     const c = CURRENCY_MAP[key];
@@ -111,6 +118,7 @@ function getCurrencyExchangeContext() {
 
 // 获取角色的记忆上下文（自动判断记忆模式）
 function getMemoryContextForPrompt(chat, options = {}) {
+  if (window.GroupMemory?.independent(chat)) return window.GroupMemory.contextSync(chat, options.queryText || '');
   const { includeTimestamp = false, queryText = '' } = options;
   const memoryMode = chat.settings?.memoryMode;
 
@@ -141,7 +149,7 @@ function getMemoryContextForPrompt(chat, options = {}) {
   if (includeTimestamp) {
     // formatTimeAgo 在 DOMContentLoaded 内部定义，这里用简单的时间格式替代
     return memoriesToUse.map(mem => {
-      const d = new Date(mem.timestamp);
+      const d = new Date(mem.storyTime ?? mem.timestamp);
       const dateStr = `${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
       return `- (${dateStr}) ${mem.content}`;
     }).join('\n');
@@ -150,6 +158,7 @@ function getMemoryContextForPrompt(chat, options = {}) {
 }
 
 async function getMemoryContextForPromptAsync(chat, options = {}) {
+  if (window.GroupMemory?.independent(chat)) return window.GroupMemory.context(chat, options.queryText || '');
   if (chat?.settings?.memoryMode === 'vector' && window.vectorMemoryManager) {
     return window.vectorMemoryManager.serializeForPrompt(chat, options.queryText || '');
   }
@@ -516,6 +525,10 @@ function isImage(content) {
 
 
 function getGeminiResponseText(data) {
+  if (data?.type === 'message' && Array.isArray(data.content)) {
+    const text = data.content.filter(part => part.type === 'text').map(part => part.text).join('');
+    if (text.trim()) return text;
+  }
 
 
   if (data.choices && Array.isArray(data.choices) && data.choices.length > 0 && data.choices[0].message) {
@@ -598,6 +611,7 @@ const DEFAULT_APP_ICONS = {
     'auction': 'https://i.postimg.cc/Hs7BLh76/alipay.png',
     'green-river': 'https://i.postimg.cc/0j55Pj1L/green-river-icon.png',
     'mail': 'https://i.postimg.cc/PfR7f37x/mail.png',
+    'messages': 'icons/messages.svg',
     'period-tracker': 'https://i.postimg.cc/RVGt0yMN/calendar-pink.png',
     'focus-timer': 'https://i.postimg.cc/Kz8d9YJy/tomato-timer.png',
 
@@ -608,7 +622,7 @@ const DEFAULT_APP_ICONS = {
     'online-app': 'https://i.postimg.cc/MTC3Tkw8/IMG-6436.jpg',
     'forum': 'https://i.postimg.cc/MTC3Tkw8/IMG-6436.jpg',
     'new-world': 'https://i.postimg.cc/MTC3Tkw8/IMG-6436.jpg',
-    'mcp': "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'%3E%3Crect width='96' height='96' rx='22' fill='%2323272f'/%3E%3Cpath d='M26 62V38l22 13 22-13v24' fill='none' stroke='%23f5f6f7' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='26' cy='34' r='6' fill='%2359c3ff'/%3E%3Ccircle cx='48' cy='51' r='6' fill='%2368d391'/%3E%3Ccircle cx='70' cy='34' r='6' fill='%23ffcb6b'/%3E%3C/svg%3E",
+    'mcp': "data:image/svg+xml,%3Csvg xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' viewBox%3D'0 0 60 60'%3E%3Crect width%3D'60' height%3D'60' rx%3D'13' fill%3D'%23454b68'%2F%3E%3Cg fill%3D'none' stroke%3D'%23fff' stroke-width%3D'2.5' stroke-linecap%3D'round' stroke-linejoin%3D'round'%3E%3Cpath d%3D'M24 15v9m12-9v9M18 24h24m-3 0v6a9 9 0 0 1-18 0v-6m9 15v3a4 4 0 0 1-4 4h-3'%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E",
     'widget-market': 'https://i.postimg.cc/MTC3Tkw8/IMG-6436.jpg'
   };
 
@@ -840,7 +854,7 @@ async function calculateCurrentContextTokens() {
     const linkedChatIds = Array.from(document.querySelectorAll('#linked-chats-checkboxes-container input:checked')).map(cb => cb.value);
     for (const linkedId of linkedChatIds) {
       const linkedChat = state.chats[linkedId];
-      if (linkedChat && linkedChat.history.length > 0) {
+      if (linkedChat && (!window.GroupMemory || window.GroupMemory.canMount(chat, linkedChat)) && linkedChat.history.length > 0) {
         fullContextString += linkedChat.history.slice(-linkedMemoryCount).map(msg => String(msg.content)).join('\n');
       }
     }
@@ -957,6 +971,7 @@ function openSimpleImageZoom(src) {
 
   // 2. 设置图片并显示
   const img = overlay.querySelector('img');
+  window.prepareLockedImagePreview?.(overlay, img);
   img.src = src;
 
   overlay.style.display = 'flex';

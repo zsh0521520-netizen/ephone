@@ -41,12 +41,31 @@
     { name: "莫言", style: "魔幻现实，想象力丰富，文字恣肆汪洋，善于用民间传说和乡土元素，语言浓烈奔放，充满生命力和张力。", maxOutput: 800 }
   ];
 
+  const WEB_NOVEL_AUTHORS = [
+    { name: "木苏里", style: "清爽克制的青春群像。用对话、玩笑和日常小事写亲疏变化，把心事藏在不经意的动作里，再用前文细节回应情绪转折。", maxOutput: 650 },
+    { name: "巫哲", style: "带烟火气的成长故事。用口语化对话和互相打趣写出人物的倔强与善意，让彼此的信任在共同经历的琐事中一点点建立。", maxOutput: 650 },
+    { name: "竹已", style: "轻甜细腻的都市言情。用停顿、眼神和欲言又止的对话写试探和心动，随着具体的小事逐步推进关系。", maxOutput: 600 },
+    { name: "priest", style: "悬疑与人物关系并线。先用对话和行动铺设线索，以轻微调侃缓和紧张，再让真相从早先的矛盾和不起眼的细节里浮现。", maxOutput: 750 },
+    { name: "吱吱", style: "细密沉稳的古代家族叙事。从礼数、称谓与日常往来写出人物的处境，把亲疏和利益藏进对话分寸，让冲突随着选择累积。", maxOutput: 700 },
+    { name: "蝴蝶蓝", style: "明快俏皮的竞技群像。用简洁交锋写清战术和临场判断，穿插队友间的吐槽与配合，让不同角色在关键回合各有发挥。", maxOutput: 750 },
+    { name: "忘语", style: "沉稳务实的凡人仙侠。交代修行的条件、代价与风险，让人物观察局势、权衡得失后再行动，以积累和取舍推动成长。", maxOutput: 800 },
+    { name: "爱潜水的乌贼", style: "带诡秘氛围的幻想冒险。把世界规则藏进仪式、传闻和日常细节，循序揭开谜团，用阶段性的解答串起长线伏笔。", maxOutput: 800 }
+  ];
+
   // 1. 初始化数据 (在 openGreenRiverScreen 时调用)
   async function initGreenRiverData() {
-    const count = await db.grAuthors.count();
-    if (count === 0) {
-      await db.grAuthors.bulkAdd(DEFAULT_AUTHORS);
-    }
+    const seedKey = 'green-river-web-novel-authors';
+    await db.transaction('rw', db.grAuthors, db.globalSettings, async () => {
+      if (await db.globalSettings.get(seedKey)) return;
+
+      const authors = await db.grAuthors.toArray();
+      const existingNames = new Set(authors.map(({ name }) => String(name ?? '').trim().toLowerCase()));
+      const presets = authors.length ? WEB_NOVEL_AUTHORS : [...DEFAULT_AUTHORS, ...WEB_NOVEL_AUTHORS];
+      const missingPresets = presets.filter(({ name }) => !existingNames.has(name.toLowerCase()));
+      if (missingPresets.length) await db.grAuthors.bulkAdd(missingPresets);
+
+      await db.globalSettings.add({ id: seedKey });
+    });
   }
 
   // 2. 打开主界面
@@ -167,7 +186,7 @@
       div.className = 'gr-author-item';
       div.innerHTML = `
             <div class="gr-author-info" style="flex-grow: 1; padding-right: 10px; min-width: 0;">
-                <h3 style="margin: 0 0 5px 0; font-size: 16px; font-weight: 600; color: #1C1C1E;">${escapeHtml(author.name)}</h3>
+                <h3 style="margin: 0 0 5px 0; font-size: 16px; font-weight: 600;">${escapeHtml(author.name)}</h3>
                 <p style="margin: 0; font-size: 13px; color: #8E8E93; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.5;">${escapeHtml(author.style)}</p>
             </div>
             <div class="gr-author-actions">

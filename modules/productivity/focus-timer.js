@@ -363,7 +363,7 @@ async function callFocusCompanionAuto(stage, stateOverride = focusActiveState) {
   focusAiPendingKeys.add(eventKey); focusAiPending = true; updateFocusCallButton();
   try {
     const stats = await getFocusStats(), data = { ...buildFocusData(stateOverride), ...stats }, prompt = await buildFocusPrompt(stage, data, companionId); if (!prompt) return;
-    const response = await callFocusAPI(prompt, companionId); if (!String(response || '').trim()) throw new Error('API 返回了空内容');
+    const response = await callFocusAPI(prompt, companionId, stateOverride?.sessionId, stage); if (!String(response || '').trim()) throw new Error('API 返回了空内容');
     const messageId = await saveFocusMessage(stage, response, { sessionId: stateOverride?.sessionId || focusSessionId, companionId }); displayFocusMessage(response, { stage, timestamp: new Date().toISOString(), id: messageId });
     if (focusSettings.syncToChat) await syncFocusMessageToChat(companionId, response, stage, stateOverride?.sessionId || focusSessionId);
     if (focusActiveState && stage !== 'during' && stage !== 'idle') { focusActiveState.eventKeys = [...new Set([...(focusActiveState.eventKeys || []), eventKey])]; await saveActiveState(); }
@@ -375,15 +375,18 @@ async function callFocusCompanion() { if (!focusCompanionId) { showFocusToast('�
 
 function getFocusApiConfig(chat, stored) { const globalConfig = window.state?.apiConfig || stored || {}, override = chat?.apiOverride || {}; return { proxyUrl: override.proxyUrl || globalConfig.proxyUrl, apiKey: override.apiKey || globalConfig.apiKey, model: override.model || globalConfig.model }; }
 
-async function callFocusAPI(prompt, companionId = focusCompanionId) {
+async function callFocusAPI(prompt, companionId = focusCompanionId, sessionId, stage) {
   const chat = await db.chats.get(companionId), stored = await db.apiConfig.get('main'), { proxyUrl, apiKey, model } = getFocusApiConfig(chat, stored);
   if (!proxyUrl || !apiKey || !model) throw new Error('请先在设置中配置可用的 API、密钥和模型');
   const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 45000);
   try {
     const isGemini = /generativelanguage\.googleapis\.com/i.test(proxyUrl); let url, body, headers = { 'Content-Type': 'application/json' };
-    if (isGemini) { const base = proxyUrl.replace(/\/+$/, ''); url = `${base}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`; body = { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.8 } }; }
-    else { url = `${proxyUrl.replace(/\/+$/, '')}/v1/chat/completions`; headers.Authorization = `Bearer ${apiKey}`; body = { model, messages: [{ role: 'user', content: prompt }], temperature: 0.8 }; }
-    const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal }); if (!response.ok) throw new Error(`API 调用失败（${response.status}）`);
+    if (isGemini) { const base = proxyUrl.replace(/\/+$/, ''); url = `${base}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`; body = { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: window.state?.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.8 } }; }
+    else { url = `${proxyUrl.replace(/\/+$/, '')}/v1/chat/completions`; headers.Authorization = `Bearer ${apiKey}`; body = { model, messages: [{ role: 'user', content: prompt }], temperature: window.state?.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.8 }; }
+    const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal,
+      apiTrace: globalThis.ApiCallInspector?.step(null, ({ start: '开始时陪伴', during: '专注中陪伴', complete: '完成后陪伴', idle: '空闲时呼叫陪伴' })[stage] || '生成陪伴消息', {
+        path: '专注计时 → 角色陪伴', chat, target: { id: sessionId, type: '专注会话' }
+      }) }); if (!response.ok) throw new Error(`API 调用失败（${response.status}）`);
     const data = await response.json(); return isGemini ? data.candidates?.[0]?.content?.parts?.map(part => part.text || '').join('') : data.choices?.[0]?.message?.content;
   } catch (error) { if (error.name === 'AbortError') throw new Error('呼叫超时，请稍后重试'); throw error; } finally { clearTimeout(timeout); }
 }

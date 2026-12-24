@@ -589,6 +589,8 @@
       transferAmount = 0;
     }
 
+    const names = window.RemarkNames.participantNames(char);
+    const previousStatus = message.status;
     message.status = choice;
 
     if (choice === 'declined') {
@@ -598,7 +600,7 @@
         type: 'transfer',
         isRefund: true,
         amount: transferAmount,
-        note: '已拒收对方转账',
+        note: '已拒收转账',
         senderName: char.settings.myNickname || '我',
         receiverName: message.senderName,
         timestamp: Date.now(),
@@ -610,7 +612,7 @@
       if (index === -1) {
         const hiddenMessage = {
           role: 'system',
-          content: `[系统提示：你拒绝并退还了"${message.senderName}"的转账。]`,
+          content: `[系统提示：${window.formatTransferResult(names.user, names.character, 'refunded')}。]`,
           timestamp: Date.now() + 1,
           isHidden: true
         };
@@ -620,7 +622,13 @@
       // 接收逻辑
       if (transferAmount > 0 && index === -1) {
         // 只有真实对话才记账
-        const success = await processTransaction(transferAmount, 'income', `收到转账-${message.senderName}`);
+        let success;
+        try {
+          success = await processTransaction(transferAmount, 'income', `收到转账-${message.senderName}`, activeMyPhoneCharacterId);
+        } catch (error) {
+          message.status = previousStatus;
+          throw error;
+        }
 
         if (success) {
           await showCustomAlert("收款成功", `已存入余额：+ ¥${transferAmount.toFixed(2)}`);
@@ -638,20 +646,18 @@
             status: 'accepted'
           };
           messageArray.push(receivedMessage);
+          messageArray.push({
+            role: 'system',
+            content: `[系统提示：${window.formatTransferResult(names.user, names.character, 'accepted')}。]`,
+            timestamp: receivedMessage.timestamp + 1,
+            isHidden: true
+          });
         } else {
+          message.status = previousStatus;
           alert("警告：金额入账失败！");
         }
-      }
-
-      // 如果是真实对话，添加隐藏系统消息
-      if (index === -1) {
-        const hiddenMessage = {
-          role: 'system',
-          content: `[系统提示：你接受了"${message.senderName}"的转账。]`,
-          timestamp: Date.now() + 1,
-          isHidden: true
-        };
-        messageArray.push(hiddenMessage);
+      } else if (index === -1) {
+        message.status = previousStatus;
       }
     }
 

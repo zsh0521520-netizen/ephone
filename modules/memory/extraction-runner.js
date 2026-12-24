@@ -1,7 +1,45 @@
 // 共用同一任务锁；任务只按用户选择分批，失败不会自动重发。
+const vectorHistoryClears = new WeakSet();
+
 function refreshVectorExtraction(chat) {
   if (typeof document !== 'undefined' && document.getElementById('vector-memory-container')?.style.display !== 'none' &&
       window.state?.activeChatId === chat.id && typeof renderVectorMemoryView === 'function') renderVectorMemoryView();
+}
+
+function resetVectorExtractionProgress(memory) {
+  Object.assign(memory.settings, {
+    lastExtractedMsgIndex: -1,
+    lastExtractedSourceKey: '',
+    extractionProgressError: '',
+    autoExtractionBlocked: false,
+    autoExtractionPending: false
+  });
+}
+
+function resetVectorExtractionAfterHistoryClear(chat) {
+  if (!chat.variableMemory && !chat.vectorMemory) return;
+  const manager = window.vectorMemoryManager;
+  const memory = manager.getVariableMemory(chat);
+  resetVectorExtractionProgress(memory);
+  delete memory.extractionTask;
+  memory._retrievalCache = manager._emptyRetrievalCache();
+}
+
+async function withVectorExtractionStoppedForHistoryClear(chats, clear) {
+  if (chats.some(chat => vectorHistoryClears.has(chat))) throw new Error('聊天记录正在清空');
+  for (const chat of chats) vectorHistoryClears.add(chat);
+  try {
+    // Wait for any in-flight batch rollback and save before clearing the chat.
+    await Promise.all(chats.map(chat => {
+      const runtime = window.vectorMemoryManager?._extractionLocks.get(chat);
+      if (!runtime?.finished) return;
+      runtime.controller.abort();
+      return runtime.finished;
+    }));
+    return await clear();
+  } finally {
+    for (const chat of chats) vectorHistoryClears.delete(chat);
+  }
 }
 
 async function executeVectorExtraction(chat, messages, updateTimestamp = false, execution = {}) {
@@ -39,15 +77,21 @@ async function executeVectorExtraction(chat, messages, updateTimestamp = false, 
     await db.chats.put(chat);
   }
   if (signal?.aborted) throw new Error('提取已取消');
+  const inspector = globalThis.ApiCallInspector;
+  const apiTrace = inspector?.step(execution.apiOperation, '提取本批消息的记忆', {
+    path: '记忆 → 向量记忆', chat, objects: inspector.messageRange(messages),
+    target: task ? { id: task.offset, type: '本批起始偏移' } : undefined
+  });
   let data;
   if (String(proxyUrl).includes('generativelanguage') && typeof toGeminiRequestData === 'function') {
     const request = toGeminiRequestData(model, apiKey, prompt, [{ role: 'user', content: '请开始提取。' }]);
-    data = await support.requestData(request.url, { ...request.data, signal });
+    data = await support.requestData(request.url, { apiTrace, ...request.data, signal });
   } else {
     data = await support.requestData(`${String(proxyUrl).replace(/\/+$/, '')}/v1/chat/completions`, {
+      apiTrace,
       method: 'POST', signal,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ model, messages: [{ role: 'system', content: prompt }, { role: 'user', content: '请开始提取。' }], temperature: 0.3 })
+      body: JSON.stringify({ model, messages: [{ role: 'system', content: prompt }, { role: 'user', content: '请开始提取。' }], temperature: window.state?.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.3 })
     });
   }
   if (task) {
@@ -69,7 +113,7 @@ async function executeVectorExtraction(chat, messages, updateTimestamp = false, 
   };
   try {
     const ids = await manager.mergeExtractedMemories(chat, extracted, null, {
-      signal, onRequest: () => { if (task) task.embeddingRequests++; }
+      signal, apiOperation: apiTrace, onRequest: () => { if (task) task.embeddingRequests++; }
     });
     if (signal?.aborted) throw new Error('提取已取消');
     const last = messages[messages.length - 1];
@@ -101,6 +145,7 @@ async function executeVectorExtraction(chat, messages, updateTimestamp = false, 
 }
 
 async function executeVectorExtractionInBatches(chat, messages, updateTimestamp = false, resume = false) {
+  if (vectorHistoryClears.has(chat)) { showToast('聊天记录正在清空', 'info'); return; }
   const manager = window.vectorMemoryManager;
   const support = window.MemoryExtractionSupport;
   const vm = manager.getVariableMemory(chat);
@@ -122,7 +167,12 @@ async function executeVectorExtractionInBatches(chat, messages, updateTimestamp 
     rangeEnd: window.MemoryWorldTime ? window.MemoryWorldTime.messageTime(snapshot[snapshot.length - 1]) : snapshot[snapshot.length - 1].timestamp,
     rangeTimeZone: snapshot[0].memoryClock?.timeZone
   };
-  const runtime = { controller: new AbortController(), pauseRequested: false };
+  const apiOperation = globalThis.ApiCallInspector?.step(null, null, {
+    path: '记忆 → 向量记忆', chat, taskId: task.startedAt, trigger: resume ? '继续提取任务' : '启动提取任务'
+  });
+  let finish;
+  const finished = new Promise(resolve => { finish = resolve; });
+  const runtime = { controller: new AbortController(), pauseRequested: false, finished };
   manager._extractionLocks.set(chat, runtime);
   vm.extractionTask = task;
   task.status = 'running';
@@ -139,7 +189,7 @@ async function executeVectorExtractionInBatches(chat, messages, updateTimestamp 
       const end = Math.min(start + task.batchSize, snapshot.length);
       const contextStart = task.batchEnabled ? Math.max(0, start - 5) : start;
       await executeVectorExtraction(chat, snapshot.slice(contextStart, end), task.updateTimestamp, {
-        task, signal: runtime.controller.signal, contextCount: start - contextStart, primaryCount: end - start
+        task, apiOperation, signal: runtime.controller.signal, contextCount: start - contextStart, primaryCount: end - start
       });
       refreshVectorExtraction(chat);
       if (runtime.pauseRequested && task.offset < snapshot.length) { task.status = 'paused'; break; }
@@ -162,6 +212,7 @@ async function executeVectorExtractionInBatches(chat, messages, updateTimestamp 
     return task;
   } finally {
     manager._extractionLocks.delete(chat);
+    finish();
     refreshVectorExtraction(chat);
   }
 }

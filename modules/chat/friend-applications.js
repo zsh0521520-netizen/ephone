@@ -2,7 +2,7 @@
 // 好友申请 (原 script.js 第 27096~27247 行)
 // ============================================================
 
-  async function triggerAiFriendApplication(chatId) {
+  async function triggerAiFriendApplication(chatId, trigger = '后台检查好友关系') {
     const chat = state.chats[chatId];
     if (!chat) return;
 
@@ -93,7 +93,9 @@
       let isGemini = proxyUrl === GEMINI_API_URL;
       let geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messagesForApi);
 
-      const response = isGemini ? await fetch(geminiConfig.url, geminiConfig.data) : await fetch(`${proxyUrl}/v1/chat/completions`, {
+      const apiTrace = globalThis.ApiCallInspector?.step(null, '角色决定是否发出好友申请', { path: '聊天 → 好友申请', chat, trigger });
+      const response = isGemini ? await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) : await fetch(`${proxyUrl}/v1/chat/completions`, {
+        apiTrace,
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -102,7 +104,7 @@
         body: JSON.stringify({
           model: model,
           messages: messagesForApi,
-          temperature: state.globalSettings.apiTemperature || 0.9,
+          temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.9,
         })
       });
 

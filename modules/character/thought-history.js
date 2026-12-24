@@ -1,3 +1,87 @@
+  function getThoughtInjectionRounds(value) {
+    const rounds = Number(value);
+    return Number.isInteger(rounds) && rounds >= 1 && rounds <= 10 ? rounds : 1;
+  }
+
+  function getActiveThoughtHistory(chat) {
+    const history = Array.isArray(chat.thoughtsHistory) ? chat.thoughtsHistory : [];
+    if (!Number.isFinite(chat.thoughtInjectionAfter)) return history;
+    return history.filter(thought => thought?.timestamp > chat.thoughtInjectionAfter);
+  }
+
+  function restartThoughtInjection(chat) {
+    // Preserve the browsable history while starting a new context after a clear or legacy restore.
+    const history = Array.isArray(chat.thoughtsHistory) ? chat.thoughtsHistory : [];
+    chat.thoughtInjectionAfter = history.reduce((latest, thought) =>
+      Number.isFinite(thought?.timestamp) ? Math.max(latest, thought.timestamp) : latest, Date.now());
+  }
+
+  function nextThoughtTimestamp(chat) {
+    const previous = chat.thoughtsHistory?.at(-1)?.timestamp;
+    const afterReset = Number.isFinite(chat.thoughtInjectionAfter) ? chat.thoughtInjectionAfter + 1 : 0;
+    return Math.max(Date.now(), afterReset, Number.isFinite(previous) ? previous + 1 : 0);
+  }
+
+  function appendThoughtSnapshot(chat) {
+    if (!Array.isArray(chat.thoughtsHistory)) chat.thoughtsHistory = [];
+    chat.thoughtsHistory.push({
+      heartfeltVoice: chat.heartfeltVoice,
+      randomJottings: chat.randomJottings,
+      customThoughts: { ...chat.customThoughts },
+      timestamp: nextThoughtTimestamp(chat)
+    });
+    if (chat.thoughtsHistory.length > 50) chat.thoughtsHistory.shift();
+  }
+
+  function recordResponseThoughts(chat, data) {
+    if (data.heartfelt_voice) chat.heartfeltVoice = String(data.heartfelt_voice);
+    if (data.random_jottings) chat.randomJottings = String(data.random_jottings);
+    if (!chat.customThoughts) chat.customThoughts = {};
+    for (const key of Object.keys(data)) {
+      if (!['type', 'heartfelt_voice', 'random_jottings', 'actorId', 'senderId', 'name'].includes(key)) {
+        chat.customThoughts[key] = String(data[key]);
+      }
+    }
+    appendThoughtSnapshot(chat);
+  }
+
+  function setCurrentThought(chat, thought) {
+    chat.heartfeltVoice = thought?.heartfeltVoice ?? '...';
+    chat.randomJottings = thought?.randomJottings ?? '...';
+    chat.customThoughts = { ...thought?.customThoughts };
+  }
+
+  function thoughtText(value) {
+    const text = typeof value === 'string' ? value.trim() : '';
+    return text === '...' || text === '…' ? '' : text;
+  }
+
+  function hasThoughtText(thought) {
+    return !!(thoughtText(thought?.heartfeltVoice) || thoughtText(thought?.randomJottings));
+  }
+
+  function buildLatestThoughtContext(chat) {
+    if (!chat.settings.injectLatestThought || chat.settings.isOfflineMode || chat.isGroup) return '';
+    const rounds = getThoughtInjectionRounds(chat.settings.thoughtInjectionRounds);
+    const history = getActiveThoughtHistory(chat).filter(hasThoughtText);
+    const latest = history.at(-1);
+    if (hasThoughtText(chat) && (!latest || latest.heartfeltVoice !== chat.heartfeltVoice || latest.randomJottings !== chat.randomJottings)) {
+      history.push(chat);
+    }
+    const recent = history.slice(-rounds);
+    if (!recent.length) return '';
+
+    const lines = ['# 你最近的内心独白（仅你自己可见，从旧到新）'];
+    for (const [index, thought] of recent.entries()) {
+      lines.push(`## 第 ${index + 1} 轮`);
+      const voice = thoughtText(thought.heartfeltVoice);
+      const jottings = thoughtText(thought.randomJottings);
+      if (voice) lines.push(`- 心声: ${voice}`);
+      if (jottings) lines.push(`- 散记: ${jottings}`);
+    }
+    return `\n${lines.join('\n')}\n`;
+  }
+
   // ========== 从 script.js 迁移：handleDeleteThought ==========
   async function handleDeleteThought(timestamp) {
     const confirmed = await showCustomConfirm(
@@ -15,35 +99,16 @@
       const indexToDelete = chat.thoughtsHistory.findIndex(thought => thought.timestamp === timestamp);
       if (indexToDelete === -1) return;
 
-      const isLatest = indexToDelete === chat.thoughtsHistory.length - 1;
+      const isLatest = timestamp === getActiveThoughtHistory(chat).at(-1)?.timestamp;
 
       chat.thoughtsHistory = chat.thoughtsHistory.filter(thought => thought.timestamp !== timestamp);
 
       if (isLatest) {
-        if (chat.thoughtsHistory.length > 0) {
-          const newLatestThought = chat.thoughtsHistory[chat.thoughtsHistory.length - 1];
-          chat.heartfeltVoice = newLatestThought.heartfeltVoice;
-          chat.randomJottings = newLatestThought.randomJottings;
-          chat.customThoughts = newLatestThought.customThoughts ? JSON.parse(JSON.stringify(newLatestThought.customThoughts)) : {};
-
-          const heartfeltVoiceEl = document.getElementById('profile-heartfelt-voice');
-          const randomJottingsEl = document.getElementById('profile-random-jottings');
-          if (heartfeltVoiceEl) heartfeltVoiceEl.textContent = chat.heartfeltVoice;
-          if (randomJottingsEl) randomJottingsEl.textContent = chat.randomJottings;
-
-          console.log("已删除最新心声，当前心声已回滚至上一条。");
-        } else {
-          chat.heartfeltVoice = '...';
-          chat.randomJottings = '...';
-          chat.customThoughts = {};
-
-          const heartfeltVoiceEl = document.getElementById('profile-heartfelt-voice');
-          const randomJottingsEl = document.getElementById('profile-random-jottings');
-          if (heartfeltVoiceEl) heartfeltVoiceEl.textContent = chat.heartfeltVoice;
-          if (randomJottingsEl) randomJottingsEl.textContent = chat.randomJottings;
-
-          console.log("已删除最后一条心声，当前心声已重置。");
-        }
+        setCurrentThought(chat, getActiveThoughtHistory(chat).at(-1));
+        const heartfeltVoiceEl = document.getElementById('profile-heartfelt-voice');
+        const randomJottingsEl = document.getElementById('profile-random-jottings');
+        if (heartfeltVoiceEl) heartfeltVoiceEl.textContent = chat.heartfeltVoice;
+        if (randomJottingsEl) randomJottingsEl.textContent = chat.randomJottings;
       }
 
       await db.chats.put(chat);

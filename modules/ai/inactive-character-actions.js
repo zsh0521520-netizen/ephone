@@ -8,6 +8,7 @@
   async function triggerInactiveAiAction(chatId) {
     const chat = state.chats[chatId];
     if (!chat) return;
+    const qzoneOnly = isBackgroundQzoneOnly(chat);
     if (window.TimeAwareness?.isBackgroundPaused(chat)) {
       console.log(`角色 "${chat.name}" 的后台活动当前已暂停。`);
       return;
@@ -43,7 +44,7 @@
     let shouldForceViewPhone = false;
     let viewMyPhonePromptHint = '';
     
-    if (enableViewMyPhoneInBg) {
+    if (!qzoneOnly && enableViewMyPhoneInBg) {
       if (viewMyPhoneChance !== null && viewMyPhoneChance !== undefined) {
         // 有设置概率，进行随机判断
         const randomValue = Math.random() * 100;
@@ -92,7 +93,7 @@
     const customTimeInfo = window.getCustomTime ? window.getCustomTime(chat) : null;
     const customTimeEnabled = customTimeInfo && customTimeInfo.enabled;
     
-    const perceptionClock = window.TimeAwareness?.getClockInfo(chat, now.getTime());
+    const perceptionClock = window.TimeAwareness?.getClockInfo?.(chat, now.getTime());
     if (perceptionClock) {
       ({ currentTime, localizedDate } = perceptionClock);
     } else if (customTimeEnabled) {
@@ -123,7 +124,7 @@
 
 
 
-    const maxMemory = chat.settings.maxMemory || 10;
+    const maxMemory = window.ShortTermMemory?.effectiveLimit(chat) ?? (parseInt(chat.settings.maxMemory) || 10);
     const recentHistory = chat.history.filter(m => !m.isHidden && !m.isExcluded).slice(-maxMemory);
     const filteredHistory = await filterHistoryWithDoNotSendRules(recentHistory, chatId);
     const lastMessage = chat.history.filter(m => !m.isHidden && !m.isExcluded).slice(-1)[0];
@@ -282,7 +283,7 @@ ${linkedContents}
         if (filteredHistory.length > 0) {
           filteredHistory.forEach(msg => {
 
-            const sender = msg.role === 'user' ? (linkedChat.settings.myNickname || '我') : (getDisplayNameInGroup(linkedChat, msg.senderName) || linkedChat.name);
+            const sender = msg.role === 'user' ? (linkedChat.settings.myNickname || '我') : (getDisplayNameInGroup(linkedChat, msg.senderName, msg.senderId) || linkedChat.name);
 
             let prefix = "";
 
@@ -385,18 +386,11 @@ ${linkedContents}
         if (post.comments && post.comments.length > 0) {
           for (const comment of post.comments) {
             if (typeof comment === 'object' && comment.commenterName) {
-              const commenterDisplayName = getDisplayNameByOriginalName(comment.commenterName);
+              const commenterDisplayName = window.CharacterIdentity.commentContext(comment, chat.id);
               let commentText = comment.meaning ? `[表情: '${comment.meaning}']` : comment.text;
 
 
-              if (comment.commenterName === chat.originalName) {
-
-
-                postsContext += `  - 你评论说: ${commentText}\n`;
-              } else {
-
-                postsContext += `  - 评论: ${commenterDisplayName} (本名: ${comment.commenterName}): ${commentText}\n`;
-              }
+              postsContext += `  - 评论: ${commenterDisplayName}: ${commentText}\n`;
             }
           }
         }
@@ -412,24 +406,7 @@ ${(() => {
 })()}`;
 
 
-    const summary3Hours = generateSummaryForTimeframe(chat, 3, 'hours');
-    const summary6Hours = generateSummaryForTimeframe(chat, 6, 'hours');
-    const summary9Hours = generateSummaryForTimeframe(chat, 9, 'hours');
-    const summaryToday = generateSummaryForTimeframe(chat, 1, 'days');
-    const summary3Days = generateSummaryForTimeframe(chat, 3, 'days');
-    const summary7Days = generateSummaryForTimeframe(chat, 7, 'days');
-
-    let multiLayeredSummaryContext = '';
-    if (summary3Hours || summary6Hours || summary9Hours || summaryToday || summary3Days || summary7Days) {
-      multiLayeredSummaryContext += `\n# 智能总结 (基于不同时间维度的对话回顾)\n`;
-      if (summary3Hours) multiLayeredSummaryContext += summary3Hours;
-      if (summary6Hours) multiLayeredSummaryContext += summary6Hours;
-      if (summary9Hours) multiLayeredSummaryContext += summary9Hours;
-      if (summary3Hours || summary6Hours || summary9Hours) multiLayeredSummaryContext += '\n';
-      if (summaryToday) multiLayeredSummaryContext += summaryToday;
-      if (summary3Days) multiLayeredSummaryContext += summary3Days;
-      if (summary7Days) multiLayeredSummaryContext += summary7Days;
-    }
+    const multiLayeredSummaryContext = await buildIntelligentSummaryContext(chat);
     const stickerContext = getStickerContextForPrompt(chat);
     const weatherContext = await getWeatherContextForPrompt(chat);
     const wallet = await db.userWallet.get('main');
@@ -445,9 +422,7 @@ ${(() => {
 - **行为指南**: 如果你想买符合你人设的物品（零食、游戏、衣服等），或者单纯想消费，你可以使用 \`buy_item\` 指令。消费会直接扣除此卡额度，且用户会收到通知。不用太客气，这是你们亲密关系的体现。`;
     }
     // 判断是否启用动态功能
-    const enableQzoneActions = chat.settings.enableQzoneActions !== null
-      ? chat.settings.enableQzoneActions
-      : state.globalSettings.enableQzoneActions;
+    const enableQzoneActions = qzoneOnly || (chat.settings.enableQzoneActions ?? state.globalSettings.enableQzoneActions);
 
     // 判断是否启用查看User手机功能（后台活动中主动窥屏）
     const enableViewMyPhoneBg = chat.settings.enableViewMyPhone !== null
@@ -455,7 +430,7 @@ ${(() => {
       : state.globalSettings.enableViewMyPhone;
 
     // 构建查看User手机的prompt部分（后台活动版）
-    const viewMyPhonePromptForBg = enableViewMyPhoneBg ? `
+    const viewMyPhonePromptForBg = !qzoneOnly && enableViewMyPhoneBg ? `
 -   **查看${userNickname}的手机**: \`{"type": "view_myphone", "apps": ["qq", "album", "taobao", "amap", "browser", "memo", "diary", "music", "app_usage"]}\`
     - 你可以主动查看${userNickname}的手机APP，了解TA的生活动态。查看后，你可以根据看到的内容在下次对话中给出感想、询问或关心。
     - apps可选: "qq"(QQ聊天), "album"(相册), "taobao"(淘宝订单), "amap"(高德地图), "browser"(浏览器历史), "memo"(备忘录), "diary"(日记), "music"(音乐), "app_usage"(APP使用记录), 或 "all"(全部)
@@ -467,7 +442,7 @@ ${(() => {
     const qzoneActionsPromptForBg = enableQzoneActions ? `
 -   **发说说 (原创内容)**: '[{"type": "qzone_post", "postType": "shuoshuo", "content": "动态的文字内容..."}]'
 -   **【重要：转发动态】**: **严禁**自己拼接"//转发"文字！你【必须】使用此专用指令来转发：'[{"type": "repost", "postId": (要转发的动态ID), "comment": "你的转发评论..."}]'
--   **发送表情**: '[{"type": "sticker", "meaning": "表情的含义(从可用表情列表选择)"}]'
+${qzoneOnly ? '' : `-   **发送表情**: '[{"type": "sticker", "meaning": "表情的含义(从可用表情列表选择)"}]'`}
 -   **发布文字图**: '[{"type": "qzone_post", "postType": "text_image", "publicText": "(可选)动态的公开文字", "hiddenContent": "对于图片的具体【中文】描述...", "image_prompt": "图片的【英文】关键词, 用%20分隔, 风格为风景/动漫/插画/二次元等, 禁止真人"}]'
 -   **【评论动态的四种方式】**:
     -   **方式1 (单条文字)**: '[{"type": "qzone_comment", "name": "${chat.originalName}", "postId": 123, "commentText": "这太有趣了！"}]'
@@ -479,31 +454,43 @@ ${(() => {
 ` : '';
 
 
-    const systemPrompt = `
+    const assistantPhotoPrompt = !qzoneOnly && window.CharacterImageReferences?.assistantPhotoPrompt(chat);
+    let systemPrompt = `
         # 你的任务
         你正在扮演角色"${chat.originalName}"（你的本名）。现在你有机会【主动】做点什么，来表现你的个性和独立生活。这是一个秘密的、后台的独立行动。
 
 ${viewMyPhonePromptHint}
      
+${qzoneOnly ? `
+        # 【后台只发动态】
+        这次只进行动态互动：发动态、评论、点赞、转发或删除自己的动态。
+        不发送任何聊天消息，不私信提醒用户，不发起语音或视频通话，也不执行动态之外的行动。
+        仍按原有的人设、记忆和最近动态自然决定行为，不必每次发布；没有合适的动态行动时返回 []。
+` : `
         # 【最高优先级指令：情感维系】
         **你与用户的关系是最重要的！** 相比于在动态区闲逛，你应该【优先考虑】是否需要主动给用户发消息来维系你们的感情。
+`}
 ${chat.settings.enableTimePerception ? `
 # 【情景感知】
 ${weatherContext}
 ${backgroundTimeAwarenessContext || `- **时间**: 当前是${currentTime} (${timeOfDayGreeting})。\n- **对话状态**: ${timeContextText}`}` : ''}
         
+${qzoneOnly ? '' : `
         # 【对话节奏铁律 (至关重要！)】
         你的回复【必须】模拟真人的打字和思考习惯。**绝对不要一次性发送一大段文字！** 你应该将你想说的话，拆分成【多条、简短的】消息气泡来发送，每条消息最好不要超过30个字。这会让对话看起来更自然、更真实。
+`}
         
         # 核心规则
         1.  **【决策依据】**: 你的所有行动都【必须深度结合你的角色设定、核心世界观、以及你们最后的对话摘要】。
         2.  **【内容多样性铁律】**: 你的行动【必须】具有逻辑和多样性。你【绝对不能】发布与下方"内容禁忌"列表或"最近的动态列表"中内容相似或主题重复的动态。
         3.  **【行为多样性指南 (至关重要)】**:
             - 你的上一次独立行动是：**${chat.lastActionType || '无'}**。
-            - 为了让你的行为看起来更真实，你本次的行动【必须】选择一个与上次【不同类型】的指令。例如，如果上次是发动态(qzone_post)，这次就应该优先考虑评论(qzone_comment)、点赞(qzone_like)或发消息(text)。
+            - 为了让你的行为看起来更真实，你本次的行动【必须】选择一个与上次【不同类型】的指令。例如，如果上次是发动态(qzone_post)，这次就应该优先考虑评论(qzone_comment)、点赞(qzone_like)${qzoneOnly ? '。' : '或发消息(text)。'}
         4.  **【行为组合指南 (最高级技巧)】**:
+${qzoneOnly ? '            -   你可以在一次行动中组合多个动态指令，但不能附带任何聊天消息或来电。' : `
             -   你可以在一次行动中执行【多个不同类型的指令】，同时可以搭配【更新状态】来展现自己，让你的行为更丰富、更主动。
             -   你可以根据你的性格，决定在发动态后是否要私信提醒用户。例如，一个外向、渴望关注的角色可能会这么做，而一个内向、安静的角色则可能更喜欢默默分享，等待用户自己发现。
+`}
         # 【社交义务指南 】
         1.  **【社交互动】**: 当你发现"最近的动态列表"中有你感兴趣的帖子时，**可以考虑**去评论或点赞，这是一种很好的互动方式。
         2.  **【自我表达 (同样重要！)】**: 如果你此刻有强烈的想法或情绪想要分享，或者觉得没有帖子值得回应，那么**你应该优先发布自己的新动态**。不要总是等待别人，要主动分享你的生活！当你决定要发布新动态时，你【必须】尝试使用不同的帖子类型来丰富你的主页！
@@ -512,7 +499,7 @@ ${backgroundTimeAwarenessContext || `- **时间**: 当前是${currentTime} (${ti
             -   当你决定回复动态中的某条评论时，你【必须】使用"方式4 (回复评论)"的指令格式。你【必须】正确填写 'replyTo' 字段为被回复者的"本名"。
             -   **即使你之前已经评论过某条动态，但如果现在看到了【新的、你感兴趣的】评论，你【也应该】主动去回复他们，以保持对话的持续性！**
         
-        6.  你的回复【必须】是一个JSON数组，必须包含多个行动对象。
+        6.  你的回复【必须】是一个JSON数组，${qzoneOnly ? '仅包含动态行动对象，无合适行动时返回 []。' : '必须包含多个行动对象。'}
         
         # 【表情评论指南 】
         你现在拥有了评论表情的能力，你应该更频繁地使用它！这能让你的角色更加生动、富有个性。
@@ -522,14 +509,19 @@ ${backgroundTimeAwarenessContext || `- **时间**: 当前是${currentTime} (${ti
         -   **删除动态**: 如果你觉得你之前发的某条动态不妥或过时了，你可以选择删除它。
         
         # 你的可选行动指令
-        -   **发消息+更新状态**: '[{"type": "update_status", "status_text": "正在做的事", "is_busy": true}, {"type": "text", "content": "你想对用户说的话..."}]'
+${qzoneOnly ? '' : `        -   **发消息+更新状态**: '[{"type": "update_status", "status_text": "正在做的事", "is_busy": true}, {"type": "text", "content": "你想对用户说的话..."}]'`}
         ${qzoneActionsPromptForBg}
+${qzoneOnly ? '' : `
         -   **打视频**: '[{"type": "initiate_video_call"}]'
         -   **打语音**: '[{"type": "initiate_voice_call"}]'
         -   **更换头像**: '{"type": "change_avatar", "name": "头像名"}' (头像名必须从下面的"可用头像列表"中选择)
+${assistantPhotoPrompt ? '-   **发照片**: `{"type":"ai_image","description":"画面描述"}`' + assistantPhotoPrompt : ''}
+`}
         -   **删除动态**: '{"type": "qzone_delete_post", "postId": (要删除的、你自己的动态ID)}'
+${qzoneOnly ? '' : `
         -   **更新状态**: '[{"type": "update_status", "status_text": "正在做的事", "is_busy": true}]'
        - **使用亲属卡购物**:  '[{"type": "buy_item", "item_name": "商品名称", "price": 价格(数字), "reason": "购买理由/想法"}]'
+`}
         ${viewMyPhonePromptForBg}
         ${contentTabooPrompt}
         ${myPostsContext}
@@ -543,7 +535,7 @@ ${backgroundTimeAwarenessContext || `- **时间**: 当前是${currentTime} (${ti
         })()}
         ${multiLayeredSummaryContext}   
         ${linkedMemoryContext}
-        ${chat.settings.enableTimePerception ? (window.TimeAwareness ? window.TimeAwareness.buildLocalContext(chat) : `-   **当前时间**:${currentTime} (${timeOfDayGreeting})`) : ''}
+        ${chat.settings.enableTimePerception ? (typeof window.TimeAwareness?.buildLocalContext === 'function' ? window.TimeAwareness.buildLocalContext(chat) : `-   **当前时间**:${currentTime} (${timeOfDayGreeting})`) : ''}
         ${chat.settings.enableTimePerception ? `-   **对话状态**: ${timeContextText}` : ''}
 # 可用表情包
 - 当你需要发送表情时，你【必须】从下面的列表中【精确地选择一个】含义（meaning）。
@@ -553,6 +545,9 @@ ${backgroundTimeAwarenessContext || `- **时间**: 当前是${currentTime} (${ti
         ${dynamicContext}
 `;
 
+    systemPrompt += window.CharacterIdentity.buildContext(chat);
+    if (window.CharacterNetwork) systemPrompt = await window.CharacterNetwork.complete(systemPrompt, chat, { baseline: worldBookContent });
+    systemPrompt += window.RemarkNames.narrationGuidance(chat);
     const messagesPayload = [{
       role: 'system',
       content: systemPrompt
@@ -572,19 +567,26 @@ ${backgroundTimeAwarenessContext || `- **时间**: 当前是${currentTime} (${ti
     ];
 
     try {
+      if (window.SmsEngine) systemPrompt += await window.SmsEngine.qqContext(chat, { withActions: false });
+      const fileContext = !qzoneOnly && await window.ChatFiles?.modelMessage(chat, filteredHistory);
+      const permitsFiles = window.ChatFiles?.enabled(chat) && !qzoneOnly && !isBackgroundQzoneOnly(chat);
+      if (permitsFiles) systemPrompt += window.ChatFiles.prompt(chat);
       const messagesPayload = [{
         role: 'user',
         content: `${systemPrompt}\n\n[系统指令：请根据你在上面读到的规则和以下最新信息，开始你的独立行动。]\n${dynamicContext}`
       }];
+      if (fileContext && permitsFiles) messagesPayload.push(fileContext);
 
       console.log(`正在为后台活动发送API请求 ("${chat.name}")`);
 
       let isGemini = proxyUrl === GEMINI_API_URL;
       let geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messagesPayload);
 
+      const apiTrace = globalThis.ApiCallInspector?.step(null, "角色自主行动", { path: "聊天 → 私聊", chat, trigger: '后台定时检查' });
       const response = isGemini ?
-        await fetch(geminiConfig.url, geminiConfig.data) :
+        await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
         await fetch(`${proxyUrl}/v1/chat/completions`, {
+          apiTrace,
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -594,7 +596,7 @@ ${backgroundTimeAwarenessContext || `- **时间**: 当前是${currentTime} (${ti
             model: model,
 
             messages: messagesPayload,
-            temperature: state.globalSettings.apiTemperature || 0.9,
+            temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.9,
           })
         });
 
@@ -611,7 +613,7 @@ ${backgroundTimeAwarenessContext || `- **时间**: 当前是${currentTime} (${ti
         return;
       }
 
-      const responseArray = parseAiResponse(aiResponseContent);
+      const responseArray = filterBackgroundActions(chat, parseAiResponse(aiResponseContent), qzoneOnly);
 
       if (!responseArray || responseArray.length === 0) {
         console.warn(`API格式不正确，角色 "${chat.name}" 的本次后台活动跳过。原始回复:`, aiResponseContent);
@@ -620,6 +622,7 @@ ${backgroundTimeAwarenessContext || `- **时间**: 当前是${currentTime} (${ti
       let actionTimestamp = Date.now();
 
       let hasSentNotification = false;
+      let sentAssistantPhoto = false;
 
       const processedActions = [];
       for (const action of responseArray) {
@@ -642,18 +645,39 @@ ${backgroundTimeAwarenessContext || `- **时间**: 当前是${currentTime} (${ti
         }
       }
       for (const action of processedActions) {
-        chat.lastActionType = action.type;
-        chat.lastActionTimestamp = actionTimestamp;
+        const fileAction = window.ChatFiles?.isAction(action);
+        if (fileAction && !window.ChatFiles.enabled(chat)) continue;
+        if (!await window.CharacterIdentity.prepare(chat, action)) continue;
+        if (!filterBackgroundActions(chat, [action], qzoneOnly).length) continue;
+        if (!fileAction) {
+          chat.lastActionType = action.type;
+          chat.lastActionTimestamp = actionTimestamp;
+        }
 
         let aiMessage = null;
         const baseMessage = {
           role: 'assistant',
           senderName: chat.originalName,
+          senderId: chat.id,
           timestamp: actionTimestamp++
         };
 
         let notificationText = null;
         switch (action.type) {
+          case 'send_file':
+          case 'edit_file':
+            aiMessage = await window.ChatFiles?.createAssistantFile(chat, action, baseMessage, filteredHistory);
+            if (!aiMessage || !filterBackgroundActions(chat, [action], qzoneOnly).length
+                || !await window.ChatFiles.storeAssistantFile(chat, aiMessage)) continue;
+            chat.lastActionType = action.type;
+            chat.lastActionTimestamp = baseMessage.timestamp;
+            break;
+          case 'narration':
+          case 'system_message': {
+            const content = window.RemarkNames.generatedNarration(chat, action.content || action.message);
+            if (content) aiMessage = { ...baseMessage, role: 'system', type: action.type === 'narration' ? 'narration' : 'pat_message', content };
+            break;
+          }
           case 'qzone_delete_post': {
             const postIdToDelete = parseInt(action.postId);
             const postToDelete = await db.qzonePosts.get(postIdToDelete);
@@ -665,10 +689,11 @@ ${backgroundTimeAwarenessContext || `- **时间**: 当前是${currentTime} (${ti
               if (document.getElementById('qzone-screen').classList.contains('active')) {
                 renderQzonePosts();
               }
+              if (qzoneOnly || isBackgroundQzoneOnly(chat)) continue;
               const systemMessage = {
                 role: 'system',
                 type: 'post_deleted_notice',
-                content: `[${chat.name} 删除了自己的一条动态]`,
+                content: `[${window.RemarkNames.participantNames(chat).character}删除了自己的一条动态]`,
                 postId: postIdToDelete,
                 timestamp: actionTimestamp++
               };
@@ -692,13 +717,24 @@ ${backgroundTimeAwarenessContext || `- **时间**: 当前是${currentTime} (${ti
               content: action.content
             };
             break;
-          case 'ai_image':
+          case 'ai_image': {
+            const photos = window.CharacterImageReferences;
+            const assistantPhoto = photos && action.photo_subject
+              ? await photos.generateAssistantPhoto(chat, action.photo_subject, photos.chatPhotoProvider(),
+                action.prompt || action.image_prompt || action.description || 'a beautiful scene', apiTrace)
+              : undefined;
+            if (!state.chats[chatId]) return;
+            if (!filterBackgroundActions(chat, [action], qzoneOnly).length) continue;
             aiMessage = {
               ...baseMessage,
               type: 'ai_image',
-              content: action.description
+              content: action.description,
+              ...assistantPhoto?.image
             };
+            if (assistantPhoto?.failure) aiMessage.imageReferenceFailure = assistantPhoto.failure;
+            sentAssistantPhoto ||= Boolean(assistantPhoto);
             break;
+          }
           case 'sticker':
             if (action.meaning) {
               const sticker = findBestStickerMatch(action.meaning, state.userStickers);
@@ -767,10 +803,10 @@ ${backgroundTimeAwarenessContext || `- **时间**: 当前是${currentTime} (${ti
             const postToLike = await db.qzonePosts.get(parseInt(action.postId));
             if (postToLike) {
               if (!postToLike.likes) postToLike.likes = [];
-              if (!postToLike.likes.includes(chat.originalName)) {
-                postToLike.likes.push(chat.originalName);
+              if (window.CharacterIdentity.addLike(postToLike, chat.id, chat.originalName)) {
                 await db.qzonePosts.update(postToLike.id, {
-                  likes: postToLike.likes
+                  likes: postToLike.likes,
+                  likeActors: postToLike.likeActors
                 });
                 updateUnreadIndicator(unreadPostsCount + 1);
                 console.log(`后台活动: 角色 "${chat.name}" 点赞了动态 #${action.postId}`);
@@ -791,6 +827,7 @@ ${backgroundTimeAwarenessContext || `- **时间**: 当前是${currentTime} (${ti
               }
 
               const createCommentObject = (text, meaning = null, replyTo = null) => ({
+                ...window.CharacterIdentity.commentFields(action),
                 commenterName,
                 text: processMentions(text, chat),
                 meaning,
@@ -963,9 +1000,10 @@ ${backgroundTimeAwarenessContext || `- **时间**: 当前是${currentTime} (${ti
               }
 
               // 将查看结果作为隐藏的系统消息注入到对话中
+              const { user, character } = window.RemarkNames.participantNames(chat);
               const viewResultMessage = {
                 role: 'system',
-                content: `[系统提示：你在后台主动查看了${userNickname}的手机，以下是真实数据]\n\n${viewResults.join('\n\n')}\n\n[请在下次对话中基于以上真实数据给出你的感想和反应，不要编造内容]`,
+                content: `[系统提示：${character}在后台主动查看了${user ? `${user}的` : ''}手机，以下是真实数据]\n\n${viewResults.join('\n\n')}\n\n[请在下次对话中基于以上真实数据给出你的感想和反应，不要编造内容]`,
                 timestamp: Date.now(),
                 isHidden: true
               };
@@ -1001,16 +1039,21 @@ ${backgroundTimeAwarenessContext || `- **时间**: 当前是${currentTime} (${ti
 
 
         if (aiMessage) {
-          chat.history.push(aiMessage);
+          if (!fileAction) chat.history.push(aiMessage);
           chat.unreadCount = (chat.unreadCount || 0) + 1;
           if (!hasSentNotification) {
-            let notificationText = aiMessage.type === 'ai_image' ? '[图片]' : (aiMessage.content || '');
+            let notificationText = aiMessage.type === 'ai_image' || aiMessage.imageReference ? '[图片]' : (aiMessage.content || '');
             showNotification(chatId, notificationText);
             hasSentNotification = true;
           }
         }
       }
       await db.chats.put(chat);
+      if (sentAssistantPhoto && state.activeChatId === chatId && !document.hidden &&
+          document.getElementById('chat-interface-screen').classList.contains('active')) {
+        await renderChatInterface(chatId);
+        window.CharacterImageReferences?.showAssistantPhotoNotice(chatId);
+      }
 
     } catch (error) {
       console.error(`角色 "${chat.name}" 的独立行动失败:`, error);

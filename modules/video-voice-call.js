@@ -37,13 +37,17 @@
   let voiceCallTimerInterval = null;
   let videoCallRequestController = null;
   let voiceCallRequestController = null;
+  let outgoingVoiceCall = null;
   let videoCallSessionId = 0;
+  let lastVideoCallTimestamp = 0;
   let voiceCallSessionId = 0;
   let voiceCallDraftWrite = Promise.resolve();
   let voiceCallDraftReady = Promise.resolve(null);
   let voiceCallDraftHeartbeatAt = 0;
 
   const CALL_API_HISTORY_MAX = 60;
+  const VIDEO_CALL_REPLY_TIMEOUT_MS = 90_000;
+  const VOICE_CALL_DECISION_TIMEOUT_MS = 90_000;
 
   function abortCallRequest(controller) {
     if (controller && !controller.signal.aborted) controller.abort();
@@ -56,6 +60,7 @@
       isGroupCall: false,
       activeChatId: null,
       initiator: null,
+      callRequester: null,
       startTime: null,
       participants: [],
       isUserParticipating: true,
@@ -179,17 +184,7 @@
     videoCallState.activeChatId = chat.id;
     videoCallState.isUserParticipating = true;
 
-
-    if (chat.isGroup) {
-      document.getElementById('outgoing-call-avatar').src = chat.settings.myAvatar || defaultMyGroupAvatar;
-      document.getElementById('outgoing-call-name').textContent = chat.settings.myNickname || '我';
-    } else {
-      document.getElementById('outgoing-call-avatar').src = chat.settings.aiAvatar || defaultAvatar;
-      document.getElementById('outgoing-call-name').textContent = chat.name;
-    }
-    document.querySelector('#outgoing-call-screen .caller-text').textContent = chat.isGroup ? "正在呼叫所有成员..." : "正在呼叫...";
-    showScreen('outgoing-call-screen');
-
+    showOutgoingCallScreen('video', chat);
 
     const requestMessage = {
       role: 'system',
@@ -203,7 +198,29 @@
     await db.chats.put(chat);
 
 
-    await triggerAiResponse();
+    await triggerAiResponse({ chatId: chat.id, apiPath: '聊天 → 视频通话', apiAction: '群成员决定是否加入视频通话',
+      apiTrigger: '点发起视频通话', apiMessage: requestMessage });
+  }
+
+  function showOutgoingCallScreen(callType, chat) {
+    const screen = document.getElementById('outgoing-call-screen');
+    screen.dataset.callType = callType;
+    document.getElementById('outgoing-call-avatar').src = chat.isGroup
+      ? chat.settings.myAvatar || defaultMyGroupAvatar
+      : chat.settings.aiAvatar || defaultAvatar;
+    document.getElementById('outgoing-call-name').textContent = chat.isGroup ? chat.settings.myNickname || '我' : chat.name;
+    screen.querySelector('.caller-text').textContent = chat.isGroup ? '正在呼叫所有成员...' : '正在呼叫...';
+    showScreen('outgoing-call-screen');
+  }
+
+  function cancelOutgoingCall() {
+    const screen = document.getElementById('outgoing-call-screen');
+    if (screen.dataset.callType === 'voice') {
+      finishOutgoingVoiceCall(outgoingVoiceCall);
+      return;
+    }
+    videoCallState.isAwaitingResponse = false;
+    showScreen('chat-interface-screen');
   }
 
 
@@ -214,6 +231,7 @@
     abortCallRequest(videoCallRequestController);
     videoCallRequestController = null;
     videoCallSessionId += 1;
+    setVideoCallReplyPending(false);
     videoCallState.isActive = true;
     videoCallState.isAwaitingResponse = false;
     videoCallState.startTime = Date.now();
@@ -277,6 +295,12 @@
     const endingSessionId = ++videoCallSessionId;
     abortCallRequest(videoCallRequestController);
     videoCallRequestController = null;
+    const isPrivateVideo = !videoCallState.isGroupCall;
+    const initiator = videoCallState.initiator;
+    if (isPrivateVideo) {
+      videoCallState.isActive = false;
+      setVideoCallReplyPending(false);
+    }
     stopTtsQueue();
     document.getElementById('video-call-restore-btn').style.display = 'none';
     const duration = Math.floor((Date.now() - videoCallState.startTime) / 1000);
@@ -284,6 +308,11 @@
     const endCallText = `通话结束，时长 ${durationText}`;
 
     const chat = state.chats[videoCallState.activeChatId];
+    let saveError = null;
+    const apiOperation = globalThis.ApiCallInspector?.step(null, null, {
+      path: '聊天 → 视频通话', chat, trigger: '结束通话',
+      target: { id: videoCallState.startTime, type: '本次视频通话' }
+    });
     if (chat) {
 
       const participantsData = [];
@@ -309,19 +338,31 @@
         });
       }
 
+      const transcript = isPrivateVideo
+        ? videoCallState.callHistory.map(message => ({
+            role: message.role,
+            content: (message.videoType === 'narration' ? '[旁白] ' : '') +
+              getVideoCallMessageText(clonePersistableCallMessage(message).content),
+            timestamp: message.timestamp
+          }))
+        : videoCallState.callHistory.map(clonePersistableCallMessage);
       const callRecord = {
         chatId: videoCallState.activeChatId,
         timestamp: Date.now(),
         duration: duration,
         participants: participantsData,
-        transcript: videoCallState.callHistory.map(clonePersistableCallMessage)
+        transcript
       };
-      await db.callRecords.add(callRecord);
-      console.log("通话记录已保存:", callRecord);
+      try {
+        await db.callRecords.add(callRecord);
+      } catch (error) {
+        if (!isPrivateVideo) throw error;
+        saveError = error;
+      }
 
 
       let summaryMessage = {
-        role: videoCallState.initiator === 'user' ? 'user' : 'assistant',
+        role: initiator === 'user' ? 'user' : 'assistant',
         content: endCallText,
         timestamp: Date.now(),
       };
@@ -335,14 +376,14 @@
 
 
 
-      const callTranscriptForAI = videoCallState.callHistory.map(h => {
-        const sender = h.role === 'user' ? (chat.settings.myNickname || '我') : h.senderName;
+      const callTranscriptForAI = (isPrivateVideo ? transcript : videoCallState.callHistory).map(h => {
+        const sender = h.role === 'user' ? (chat.settings.myNickname || '我') : (isPrivateVideo ? chat.name : h.senderName);
         return `${sender}: ${h.content}`;
       }).join('\n');
 
 
 
-      summarizeCallTranscript(chat.id, callTranscriptForAI);
+      summarizeCallTranscript(chat.id, callTranscriptForAI, apiOperation);
 
 
       const hiddenReactionInstruction = {
@@ -354,10 +395,16 @@
       chat.history.push(hiddenReactionInstruction);
 
 
-      await db.chats.put(chat);
+      try {
+        await db.chats.put(chat);
+      } catch (error) {
+        if (!isPrivateVideo) throw error;
+        saveError = error;
+      }
     }
 
 
+    if (videoCallSessionId !== endingSessionId) return;
     clearInterval(callTimerInterval);
     callTimerInterval = null;
 
@@ -371,7 +418,12 @@
 
     if (chat) {
       openChat(chat.id);
-      triggerAiResponse();
+      if (saveError) {
+        console.warn('视频通话记录保存失败。', saveError);
+        await showCustomAlert('保存通话记录失败', '通话已结束，请检查本地存储。');
+        return;
+      }
+      triggerAiResponse({ chatId: chat.id, apiOperation, apiPath: '聊天 → 视频通话', apiAction: '生成通话结束后的聊天回复' });
     }
   }
 
@@ -471,6 +523,11 @@
 
     // 保存通话类型到 modal 的 dataset 中，以便接听/拒绝时使用
     const modal = document.getElementById('incoming-call-modal');
+    const previousType = modal.dataset.callType;
+    if (previousType && previousType !== callType && modal.classList.contains('visible')) {
+      const previousCall = previousType === 'video' ? videoCallState : voiceCallState;
+      previousCall.isAwaitingResponse = false;
+    }
     modal.dataset.callType = callType;
     modal.classList.add('visible');
   }
@@ -482,10 +539,158 @@
   }
 
 
-  async function triggerAiInCallAction(userInput = null) {
+  function setVideoCallReplyPending(pending) {
+    for (const id of ['user-speak-btn', 'regenerate-call-btn']) {
+      const button = document.getElementById(id);
+      if (button) button.disabled = pending;
+    }
+  }
+
+  function nextVideoCallTimestamp() {
+    lastVideoCallTimestamp = Math.max(Date.now(), lastVideoCallTimestamp + 1);
+    return lastVideoCallTimestamp;
+  }
+
+  function getVideoCallMessageText(content) {
+    if (!Array.isArray(content)) return typeof content === 'string' ? content : '';
+    return content.filter(part => part?.type === 'text').map(part => part.text).join('\n');
+  }
+
+  function getVideoCallResponseText(data, isGemini) {
+    if (isGemini) {
+      const parts = data?.candidates?.[0]?.content?.parts;
+      return Array.isArray(parts) ? parts.filter(part => !part?.thought && typeof part?.text === 'string')
+        .map(part => part.text).join('') : '';
+    }
+    const content = data?.choices?.[0]?.message?.content;
+    if (!Array.isArray(content)) return typeof content === 'string' ? content : '';
+    return content.map(part => {
+      if (typeof part === 'string') return part;
+      return !part?.thought && ['text', 'output_text'].includes(part?.type) && typeof part.text === 'string' ? part.text : '';
+    }).join('');
+  }
+
+  function parseVideoCallReply(text) {
+    if (!text.trim()) return [];
+    const reply = [];
+    for (const part of parseAiResponse(text, { cleanTextFallback: true })) {
+      const content = typeof part?.content === 'string' ? part.content.trim() : '';
+      if (!content || !['narration', 'dialogue', 'text'].includes(part.type)) continue;
+      // 无法解析的 JSON 不适合作为对白显示或朗读。
+      if (part.textFallback && /(?:^|\n)\s*(?:```(?:json\b|\s*[\[{])|\[\s*[{"]|\{\s*["}])/i.test(content)) continue;
+      reply.push({ type: part.type === 'narration' ? 'narration' : 'dialogue', content });
+    }
+    return reply;
+  }
+
+  function buildVideoCallHistoryForApi(history) {
+    const messages = [];
+    let turn;
+    for (const message of buildCallHistoryForApi(history)) {
+      if (message.role === 'assistant' && message.videoType) {
+        if (!turn || turn.id !== message.videoTurnId) {
+          turn = { id: message.videoTurnId, parts: [] };
+          messages.push(turn);
+        }
+        turn.parts.push({ type: message.videoType, content: message.content });
+      } else {
+        turn = null;
+        messages.push(message);
+      }
+    }
+    return messages.map(message => message.parts
+      ? { role: 'assistant', content: JSON.stringify(message.parts) }
+      : message);
+  }
+
+  function showVideoCallReplyError(callFeed, message, regenerate, sessionId, apiOperation) {
+    const notice = document.createElement('div');
+    notice.className = 'call-message-bubble video-call-reply-error';
+    notice.setAttribute('role', 'status');
+    const text = document.createElement('span');
+    text.textContent = message;
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.textContent = '重试本轮';
+    retry.addEventListener('click', () => {
+      if (sessionId === videoCallSessionId && callFeed.querySelector('.video-call-reply-error') === notice) {
+        return triggerAiInCallAction(null, { regenerate, apiOperation, retryReason: message });
+      }
+    });
+    notice.appendChild(text);
+    notice.appendChild(retry);
+    callFeed.appendChild(notice);
+    callFeed.scrollTop = callFeed.scrollHeight;
+  }
+
+  function renderVideoCallReply(callFeed, reply, chat, interleavedMode, replaceFrom) {
+    const turnId = nextVideoCallTimestamp();
+    const entries = reply.map(({ type, content }) => ({
+      role: 'assistant',
+      videoType: type,
+      videoTurnId: turnId,
+      timestamp: type === 'narration' && !interleavedMode ? turnId : nextVideoCallTimestamp(),
+      content
+    }));
+    const dialogues = entries.filter(message => message.videoType === 'dialogue');
+    const narrations = entries.filter(message => message.videoType === 'narration');
+    // 合并显示共用一条气泡，但请求历史保留旁白的原始位置。
+    const display = interleavedMode ? entries : [
+      ...(narrations.length ? [{ ...narrations[0], content: narrations.map(message => message.content).join(' ') }] : []),
+      ...dialogues
+    ];
+
+    const history = videoCallState.callHistory;
+    if (replaceFrom !== null) {
+      const removed = history.splice(replaceFrom);
+      for (const timestamp of new Set(removed.map(message => message.timestamp))) {
+        callFeed.querySelector(`[data-timestamp="${timestamp}"]`)?.remove();
+        window.cancelCallMessageTts?.(chat.id, timestamp);
+      }
+    }
+    history.push(...entries);
+    for (const message of display) {
+      const bubble = document.createElement('div');
+      const isNarration = message.videoType === 'narration';
+      bubble.className = `call-message-bubble ${isNarration ? 'ai-narration' : 'ai-speech'}`;
+      if (isNarration) {
+        bubble.style.color = '#999';
+        bubble.style.fontStyle = 'italic';
+      }
+      bubble.textContent = message.content;
+      bubble.dataset.timestamp = message.timestamp;
+      addLongPressListener(bubble, () => showCallMessageActions(message.timestamp));
+      callFeed.appendChild(bubble);
+    }
+
+    if (!dialogues.length) return;
+    const voiceId = chat.settings.enableTts !== false && window.ttsProvider?.voiceId(chat);
+    if (voiceId) {
+      for (const message of dialogues) {
+        playVideoCallPureTTS(message.content, voiceId, chat.id, message.timestamp);
+      }
+    }
+    const avatar = document.querySelector('.participant-avatar-wrapper[data-participant-id="ai"] .participant-avatar');
+    if (avatar) {
+      avatar.classList.add('speaking');
+      const textLength = dialogues.reduce((length, message) => length + message.content.length, 0);
+      setTimeout(() => avatar.classList.remove('speaking'), Math.min(textLength * 200, 5000));
+    }
+  }
+
+  async function triggerAiInCallAction(userInput = null, { regenerate = false, apiOperation, retryReason } = {}) {
     if (!videoCallState.isActive) return;
 
     const chat = state.chats[videoCallState.activeChatId];
+    if (!chat) return;
+    const isPrivateVideo = !videoCallState.isGroupCall;
+    if (isPrivateVideo && videoCallRequestController) return;
+    const history = videoCallState.callHistory;
+    const lastUserSpeechIndex = regenerate ? history.findLastIndex(message => message.role === 'user') : -1;
+    if (regenerate && lastUserSpeechIndex === -1) {
+      alert('通话中还没有你的发言，无法重新生成回应。');
+      return;
+    }
     const {
       proxyUrl,
       apiKey,
@@ -507,7 +712,10 @@
     if (allWorldBookIds.length > 0) {
       const linkedContents = allWorldBookIds.map(bookId => {
         const worldBook = state.worldBooks.find(wb => wb.id === bookId);
-        return worldBook && worldBook.content ? `\n\n## 世界书: ${worldBook.name}\n${worldBook.content}` : '';
+        const content = Array.isArray(worldBook?.content)
+          ? worldBook.content.filter(entry => entry.enabled !== false).map(entry => entry.content).filter(Boolean).join('\n\n')
+          : worldBook?.content;
+        return content ? `\n\n## 世界书: ${worldBook.name}\n${content}` : '';
       }).filter(Boolean).join('');
         if (linkedContents) {
           worldBookContent = `# --- 世界书 (World Book) ---
@@ -520,11 +728,8 @@ ${linkedContents}
 `;
         }
       }
-    const longTermMemoryContent = getMemoryContextForPrompt(chat, { queryText: userInput || '' });
-    const longTermMemoryContext = longTermMemoryContent ? `\n# 长期记忆 (必须参考)\n${longTermMemoryContent}` : '';
-
     if (userInput && videoCallState.isUserParticipating) {
-      const userTimestamp = Date.now();
+      const userTimestamp = isPrivateVideo ? nextVideoCallTimestamp() : Date.now();
       const userBubble = document.createElement('div');
       userBubble.className = 'call-message-bubble user-speech';
       userBubble.textContent = userInput;
@@ -553,6 +758,11 @@ ${linkedContents}
       });
     }
 
+    const historyForRequest = regenerate ? history.slice(0, lastUserSpeechIndex + 1) : history;
+    const latestUserMessage = isPrivateVideo ? historyForRequest.findLast(message => message.role === 'user') : null;
+    const queryText = userInput || getVideoCallMessageText(latestUserMessage?.content);
+    const longTermMemoryContent = getMemoryContextForPrompt(chat, { queryText });
+    const longTermMemoryContext = longTermMemoryContent ? `\n# 长期记忆 (必须参考)\n${longTermMemoryContent}` : '';
 
     let inCallPrompt;
     if (videoCallState.isGroupCall) {
@@ -579,28 +789,25 @@ ${linkedContents}
         现在，请根据【通话前摘要】和下面的【通话实时记录】，继续进行对话。
         `;
     } else {
-      let openingContext = videoCallState.initiator === 'user' ?
-        `你刚刚接听了用户的视频通话请求。` :
-        `用户刚刚接听了你主动发起的视频通话。`;
-      const interleavedMode = chat.videoOptimization && chat.videoOptimization.interleavedMode;
-      const layoutRule = interleavedMode
-        ? `4.  **【穿插排版】**: 旁白和对话按自然发生的顺序穿插排列。例如：先一段动作描写，再说一两句话，再一段动作描写，再说话。不要把所有旁白堆在一起。
-        5.  **【对话规则】**: 对话是角色实际说出的话，每句对话会独立显示，可以连续说多句话。`
-        : `4.  **【旁白规则】**: 旁白只描述动作、表情、神态等视觉信息，所有旁白会合并显示为一段灰色文字。
-        5.  **【对话规则】**: 对话是角色实际说出的话，每句对话会独立显示，可以连续说多句话。`;
+      const openingContext = historyForRequest.length
+        ? '通话已经接通，请接着实时记录回应用户最新的发言。'
+        : videoCallState.initiator === 'user'
+          ? '你刚刚接听了用户的视频通话请求。'
+          : '用户刚刚接听了你主动发起的视频通话。';
       inCallPrompt = `
         # 你的任务
         你现在是一个场景描述引擎。你的任务是扮演 ${chat.name} (${chat.settings.aiPersona})，并以【第三人称旁观视角】来描述TA在视频通话中的所有动作和语言。
         # 核心规则
-        1.  **【【【视角铁律】】】**: 你的回复【绝对不能】使用第一人称"我"。必须使用第三人称，如"他"、"她"、或直接使用角色名"${chat.name}"。
+        1.  旁白用第三人称，只描述视频里看得到的动作、表情和场景。对话写角色实际说出口的话，可以使用第一人称。
         2.  **【格式要求】**: 你的回复【必须】是一个JSON数组，包含旁白和对话。格式如下：
            - 旁白（动作、表情描述）：\`{"type": "narration", "content": "他笑了笑，挠了挠头"}\`
            - 对话（角色说的话）：\`{"type": "dialogue", "content": "你好啊！"}\`
         3.  **【多句发言】**: 你可以一次说多句话，每句话作为独立的dialogue对象。例如：
            \`[{"type": "narration", "content": "他笑了笑"}, {"type": "dialogue", "content": "你好啊！"}, {"type": "dialogue", "content": "最近怎么样？"}]\`
-        ${layoutRule}
+        4.  按片段发生的自然顺序返回数组，只输出 JSON，避免加入格式说明。
         # 当前情景
         你正在和用户（${userNickname}，人设: ${chat.settings.myPersona}）进行视频通话。
+        ${worldBookContent}
         ${longTermMemoryContext}
         **${openingContext}**
         **通话前的聊天摘要 (这是你们通话的原因，至关重要！)**:
@@ -610,36 +817,59 @@ ${linkedContents}
     }
 
 
-    const callTimeContext = window.TimeAwareness?.buildLocalContext(chat);
-    if (callTimeContext) inCallPrompt += `\n\n${callTimeContext}`;
-    const callGuidance = window.GenerationAdjustments ? await window.GenerationAdjustments.prepare(chat, { manual: !!userInput }) : null;
-    if (callGuidance) inCallPrompt += callGuidance.block;
-    const messagesForApi = [{
-      role: 'system',
-      content: inCallPrompt
-    },
-    ...buildCallHistoryForApi(videoCallState.callHistory).map(h => ({
-      role: h.role,
-      content: h.content
-    }))
-    ];
-
-    if (videoCallState.callHistory.length === 0) {
-      const firstLineTrigger = videoCallState.initiator === 'user' ? `*你按下了接听键...*` : `*对方按下了接听键...*`;
-      messagesForApi.push({
-        role: 'user',
-        content: firstLineTrigger
-      });
-    }
-
     const requestSessionId = videoCallSessionId;
+    const apiTrace = globalThis.ApiCallInspector?.step(apiOperation,
+      retryReason ? null : regenerate ? '重新生成通话回复' : userInput ? '回复通话发言' : '生成通话发言', {
+        path: '聊天 → 视频通话', chat,
+        trigger: retryReason ? '点重试本轮' : regenerate ? '点重新生成' : userInput ? '用户发言' : undefined,
+        reason: retryReason, target: { id: videoCallState.startTime || requestSessionId, type: '本次视频通话' },
+        message: historyForRequest.findLast(message => message.role === 'user')
+      });
     abortCallRequest(videoCallRequestController);
     const requestController = new AbortController();
     videoCallRequestController = requestController;
+    if (isPrivateVideo) {
+      setVideoCallReplyPending(true);
+      callFeed.querySelector('.video-call-reply-error')?.remove();
+    }
+    let failureMessage = '视频通话请求失败，请重试。';
+    let timedOut = false;
+    let timeoutId;
     try {
-      let isGemini = proxyUrl === GEMINI_API_URL;
-      let geminiConfig = toGeminiRequestData(model, apiKey, inCallPrompt, messagesForApi)
-      const response = isGemini ? await fetch(geminiConfig.url, { ...geminiConfig.data, signal: requestController.signal }) : await fetch(`${proxyUrl}/v1/chat/completions`, {
+      const callTimeContext = window.TimeAwareness?.buildLocalContext(chat);
+      if (callTimeContext) inCallPrompt += `\n\n${callTimeContext}`;
+      if (window.CharacterNetwork) inCallPrompt = await window.CharacterNetwork.complete(inCallPrompt, chat, {
+        baseline: worldBookContent, members: videoCallState.isGroupCall ? videoCallState.participants : undefined
+      });
+      const callGuidance = await window.GenerationAdjustments?.prepare(chat, { manual: !!userInput || regenerate });
+      if (requestController.signal.aborted || requestSessionId !== videoCallSessionId || !videoCallState.isActive) return;
+      if (callGuidance) inCallPrompt += callGuidance.block;
+      const isGemini = proxyUrl === GEMINI_API_URL;
+      const apiHistory = isPrivateVideo
+        ? buildVideoCallHistoryForApi(historyForRequest)
+        : buildCallHistoryForApi(historyForRequest);
+      if (!apiHistory.length) {
+        const firstLineTrigger = videoCallState.initiator === 'user' ? '*你按下了接听键...*' : '*对方按下了接听键...*';
+        apiHistory.unshift({ role: 'user', content: firstLineTrigger });
+      } else if (isPrivateVideo && isGemini && apiHistory[0].role === 'assistant') {
+        apiHistory.unshift({ role: 'user', content: '以下是本次视频通话的实时记录。' });
+      }
+      const messagesForApi = [
+        { role: 'system', content: inCallPrompt },
+        ...apiHistory.map(({ role, content }) => ({ role, content }))
+      ];
+
+      const geminiConfig = isGemini
+        ? toGeminiRequestData(model, apiKey, inCallPrompt, isPrivateVideo ? messagesForApi.slice(1) : messagesForApi)
+        : null;
+      if (isPrivateVideo) {
+        timeoutId = setTimeout(() => {
+          timedOut = true;
+          requestController.abort();
+        }, VIDEO_CALL_REPLY_TIMEOUT_MS);
+      }
+      const response = isGemini ? await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace, signal: requestController.signal }) : await fetch(`${proxyUrl}/v1/chat/completions`, {
+        apiTrace,
         method: 'POST',
         signal: requestController.signal,
         headers: {
@@ -649,7 +879,7 @@ ${linkedContents}
         body: JSON.stringify({
           model: model,
           messages: messagesForApi,
-          temperature: state.globalSettings.apiTemperature || 0.8,
+          temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.8,
           ...(state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined ? { top_p: state.globalSettings.apiTopP } : {}),
           ...(state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens !== undefined ? { max_tokens: state.globalSettings.apiMaxTokens } : {}),
           ...(state.globalSettings.apiPresencePenaltyEnabled && state.globalSettings.apiPresencePenalty !== undefined ? { presence_penalty: state.globalSettings.apiPresencePenalty } : {}),
@@ -657,18 +887,27 @@ ${linkedContents}
         })
       });
       if (!response.ok) {
+        if (isPrivateVideo) {
+          failureMessage = `视频通话接口请求失败（HTTP ${response.status}）。`;
+          throw new Error(failureMessage);
+        }
         let errMsg = `HTTP ${response.status}`;
         try { const errData = await response.json(); errMsg = errData?.error?.message || errData?.message || errData?.detail || JSON.stringify(errData); } catch(e) { errMsg += ` (${response.statusText})`; }
         throw new Error(errMsg);
       }
 
       const data = await response.json();
+      if (timeoutId !== undefined) {
+        clearTimeout(timeoutId);
+        timeoutId = undefined;
+      }
+      if (timedOut) throw new Error('video call reply timed out');
       if (requestController.signal.aborted || requestSessionId !== videoCallSessionId || !videoCallState.isActive) return;
-      const aiResponse = isGemini ? data.candidates[0].content.parts[0].text : data.choices[0].message.content;
 
       const connectingElement = callFeed.querySelector('em');
       if (connectingElement) connectingElement.remove();
-      if (videoCallState.isGroupCall) {
+      if (!isPrivateVideo) {
+        const aiResponse = isGemini ? data.candidates[0].content.parts[0].text : data.choices[0].message.content;
         const speechArray = parseAiResponse(aiResponse);
         speechArray.forEach(turn => {
           if (!turn.name || turn.name === userNickname || !turn.speech) return;
@@ -695,126 +934,31 @@ ${linkedContents}
           }
         });
       } else {
-        // 单人视频通话：支持旁白和多句对话
-        const enableTts = chat.settings.enableTts !== false;
-        const voiceId = window.ttsProvider.voiceId(chat);
-        const interleavedMode = chat.videoOptimization && chat.videoOptimization.interleavedMode;
-
-        // 尝试解析为JSON数组
-        const messagesArray = parseAiResponse(aiResponse);
-
-        if (interleavedMode) {
-          // 穿插模式：按原始顺序逐条渲染
-          let dialogueCount = 0;
-          messagesArray.forEach((msg, index) => {
-            const aiTimestamp = Date.now() + index + 1;
-
-            if (msg.type === 'narration') {
-              const narrationBubble = document.createElement('div');
-              narrationBubble.className = 'call-message-bubble ai-narration';
-              narrationBubble.style.color = '#999';
-              narrationBubble.style.fontStyle = 'italic';
-              narrationBubble.textContent = msg.content;
-              narrationBubble.dataset.timestamp = aiTimestamp;
-              addLongPressListener(narrationBubble, () => showCallMessageActions(aiTimestamp));
-              callFeed.appendChild(narrationBubble);
-
-              videoCallState.callHistory.push({
-                role: 'assistant',
-                content: `[旁白] ${msg.content}`,
-                timestamp: aiTimestamp
-              });
-            } else {
-              const aiBubble = document.createElement('div');
-              aiBubble.className = 'call-message-bubble ai-speech';
-              aiBubble.textContent = msg.content;
-              aiBubble.dataset.timestamp = aiTimestamp;
-              addLongPressListener(aiBubble, () => showCallMessageActions(aiTimestamp));
-              callFeed.appendChild(aiBubble);
-
-              videoCallState.callHistory.push({
-                role: 'assistant',
-                content: msg.content,
-                timestamp: aiTimestamp
-              });
-
-              if (enableTts && voiceId) {
-                playVideoCallPureTTS(msg.content, voiceId, chat.id, aiTimestamp);
-              }
-              dialogueCount++;
-            }
-          });
-
-          // 头像动画
-          const speakingAvatar = document.querySelector(`.participant-avatar-wrapper[data-participant-id="ai"] .participant-avatar`);
-          if (speakingAvatar && dialogueCount > 0) {
-            speakingAvatar.classList.add('speaking');
-            const totalLength = messagesArray.filter(m => m.type === 'dialogue').reduce((sum, m) => sum + (m.content || '').length, 0);
-            const speakTime = Math.min(totalLength * 200, 5000);
-            setTimeout(() => speakingAvatar.classList.remove('speaking'), speakTime);
-          }
-        } else {
-          // 默认模式：旁白合并在前，对话在后
-          const narrations = messagesArray.filter(m => m.type === 'narration');
-          const dialogues = messagesArray.filter(m => m.type === 'dialogue');
-
-          if (narrations.length > 0) {
-            const narrationTimestamp = Date.now();
-            const narrationBubble = document.createElement('div');
-            narrationBubble.className = 'call-message-bubble ai-narration';
-            narrationBubble.style.color = '#999';
-            narrationBubble.style.fontStyle = 'italic';
-            const narrationText = narrations.map(n => n.content).join(' ');
-            narrationBubble.textContent = narrationText;
-            narrationBubble.dataset.timestamp = narrationTimestamp;
-            addLongPressListener(narrationBubble, () => showCallMessageActions(narrationTimestamp));
-            callFeed.appendChild(narrationBubble);
-
-            videoCallState.callHistory.push({
-              role: 'assistant',
-              content: `[旁白] ${narrationText}`,
-              timestamp: narrationTimestamp
-            });
-          }
-
-          dialogues.forEach((msg, index) => {
-            const messageContent = msg.content;
-            const aiTimestamp = Date.now() + index + 1;
-
-            const aiBubble = document.createElement('div');
-            aiBubble.className = 'call-message-bubble ai-speech';
-            aiBubble.textContent = messageContent;
-            aiBubble.dataset.timestamp = aiTimestamp;
-            addLongPressListener(aiBubble, () => showCallMessageActions(aiTimestamp));
-            callFeed.appendChild(aiBubble);
-
-            videoCallState.callHistory.push({
-              role: 'assistant',
-              content: messageContent,
-              timestamp: aiTimestamp
-            });
-
-            if (enableTts && voiceId) {
-              playVideoCallPureTTS(messageContent, voiceId, chat.id, aiTimestamp);
-            }
-          });
-
-          // 头像动画
-          const speakingAvatar = document.querySelector(`.participant-avatar-wrapper[data-participant-id="ai"] .participant-avatar`);
-          if (speakingAvatar) {
-            speakingAvatar.classList.add('speaking');
-            const totalLength = dialogues.reduce((sum, msg) => sum + (msg.content || '').length, 0);
-            const speakTime = Math.min(totalLength * 200, 5000);
-            setTimeout(() => speakingAvatar.classList.remove('speaking'), speakTime);
-          }
+        const reply = parseVideoCallReply(getVideoCallResponseText(data, isGemini));
+        if (!reply.length) {
+          failureMessage = '模型没有返回可显示的回复。';
+          throw new Error(failureMessage);
         }
+        renderVideoCallReply(callFeed, reply, chat, chat.videoOptimization?.interleavedMode, regenerate ? lastUserSpeechIndex + 1 : null);
       }
 
       callFeed.scrollTop = callFeed.scrollHeight;
-      if (callGuidance) await window.GenerationAdjustments.consume(callGuidance);
+      if (callGuidance) {
+        try {
+          await window.GenerationAdjustments.consume(callGuidance);
+        } catch (error) {
+          console.warn('无法更新本轮通话的生成调整状态。', error);
+        }
+      }
 
     } catch (error) {
-      if (error.name === 'AbortError' || requestSessionId !== videoCallSessionId || !videoCallState.isActive) return;
+      if (requestSessionId !== videoCallSessionId || !videoCallState.isActive) return;
+      if (!timedOut && (error.name === 'AbortError' || requestController.signal.aborted)) return;
+      if (isPrivateVideo) {
+        callFeed.querySelector('em')?.remove();
+        showVideoCallReplyError(callFeed, timedOut ? '视频通话请求超时。' : failureMessage, regenerate, requestSessionId, apiTrace);
+        return;
+      }
       const errorBubble = document.createElement('div');
       errorBubble.className = 'call-message-bubble ai-speech';
       errorBubble.style.color = '#ff8a80';
@@ -826,10 +970,13 @@ ${linkedContents}
         content: `[ERROR: ${error.message}]`
       });
     } finally {
-      if (videoCallRequestController === requestController) videoCallRequestController = null;
+      if (timeoutId !== undefined) clearTimeout(timeoutId);
+      if (videoCallRequestController === requestController) {
+        videoCallRequestController = null;
+        if (isPrivateVideo) setVideoCallReplyPending(false);
+        trimCallHistory(videoCallState);
+      }
     }
-    // ★ 每次发送后修剪历史
-    trimCallHistory(videoCallState);
   }
 
   function buildCallHistoryForApi(history) {
@@ -883,38 +1030,167 @@ ${linkedContents}
 
   // ==================== 语音通话功能 ====================
 
-  async function handleInitiateVoiceCall() {
-    if (!state.activeChatId || voiceCallState.isActive || voiceCallState.isAwaitingResponse) return;
+  function finishOutgoingVoiceCall(request, accepted = false) {
+    if (!request || outgoingVoiceCall !== request) return false;
+    outgoingVoiceCall = null;
+    clearTimeout(request.timeout);
+    if (!accepted) {
+      abortCallRequest(request.controller);
+      resetCallState(voiceCallState);
+    }
+    const screen = document.getElementById('outgoing-call-screen');
+    if (screen.dataset.callType === 'voice') {
+      delete screen.dataset.callType;
+      if (!accepted && screen.classList.contains('active')) showScreen('chat-interface-screen');
+    }
+    return true;
+  }
 
+  async function getVoiceCallDecision(chat, { proxyUrl, apiKey, model }, signal) {
+    const apiTrace = globalThis.ApiCallInspector?.step(null, '决定是否接听语音通话', { path: '聊天 → 语音通话', chat, trigger: '点发起语音通话' });
+    let prompt = chat.isGroup ? `
+      # 你的任务
+      群聊中的用户刚刚发起了群语音通话。请分别扮演每一位群成员，根据他们各自的人设和与用户的关系，决定加入 (join) 或拒绝 (decline)。
+      # 核心规则
+      只返回 JSON 数组，为每个 AI 角色提供一个决策对象。
+      格式：[{"type":"group_voice_response","name":"角色A的本名","decision":"join"},{"type":"group_voice_response","name":"角色B的本名","decision":"decline"}]
+      # 群成员列表及人设
+      ${chat.members.map(member => `- ${member.groupNickname} (本名: ${member.originalName}): ${member.persona}`).join('\n')}
+      ${window.CharacterIdentity.buildContext(chat)}`
+      : `
+      用户刚刚向你发起了语音通话。根据你的人设决定接受或拒绝。
+      你的人设：${chat.settings.aiPersona}
+      只返回以下两种 JSON 数组之一。
+      接受：[{"type":"voice_call_response","decision":"accept"}]
+      拒绝：[{"type":"voice_call_response","decision":"reject"}]`;
+    if (window.CharacterNetwork) {
+      const macros = window.PromptMacros?.session();
+      prompt = await window.CharacterNetwork.complete(prompt, chat, { renderEntry: (text, scope) => macros ? macros.render(text, scope) : Promise.resolve(text) });
+    }
+    if (signal.aborted) return null;
+
+    const messages = [{ role: 'user', content: prompt }];
+    const settings = state.globalSettings;
+    let response;
+    if (proxyUrl === GEMINI_API_URL) {
+      const config = toGeminiRequestData(model, apiKey, prompt, messages);
+      response = await fetch(config.url, { ...config.data, signal, apiTrace });
+    } else {
+      response = await fetch(`${proxyUrl}/v1/chat/completions`, {
+        apiTrace,
+        method: 'POST',
+        signal,
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model,
+          messages,
+          temperature: settings.apiTemperatureEnabled === false ? undefined : 0.7,
+          ...(settings.apiTopPEnabled && { top_p: settings.apiTopP }),
+          ...(settings.apiMaxTokensEnabled && { max_tokens: settings.apiMaxTokens }),
+          ...(settings.apiPresencePenaltyEnabled && { presence_penalty: settings.apiPresencePenalty }),
+          ...(settings.apiFrequencyPenaltyEnabled && { frequency_penalty: settings.apiFrequencyPenalty })
+        })
+      });
+    }
+    if (!response.ok) throw await getChatApiHttpError(response);
+    const data = await response.json();
+    if (signal.aborted) return null;
+    const actions = parseAiResponse(getGeminiResponseText(data), { cleanTextFallback: true });
+    if (!chat.isGroup) {
+      const decision = actions.find(action => action?.type === 'voice_call_response' &&
+        ['accept', 'reject'].includes(action.decision));
+      if (decision) return decision.decision === 'accept' ? [] : null;
+    } else {
+      let hasDecision = false;
+      const participants = new Map();
+      for (const action of actions) {
+        if (action?.type !== 'group_voice_response' || !['join', 'decline'].includes(action.decision)) continue;
+        const resolved = await window.CharacterIdentity.prepare(chat, action, state.activeChatId === chat.id);
+        if (signal.aborted) return null;
+        if (!resolved) continue;
+        const member = window.CharacterIdentity.member(chat, action);
+        if (!member) continue;
+        hasDecision = true;
+        if (action.decision === 'join') participants.set(member.id, member);
+      }
+      if (hasDecision) return participants.size ? [...participants.values()] : null;
+    }
+    throw new Error('角色没有返回有效的接听决定。');
+  }
+
+  async function handleInitiateVoiceCall() {
     const chat = state.chats[state.activeChatId];
+    if (!chat || voiceCallState.isActive || voiceCallState.isAwaitingResponse) return;
+    if (window.GenerationAdjustments?.isBusy(chat.id)) {
+      showToast('请等当前回复生成结束后再拨打语音通话。');
+      return;
+    }
+    const override = chat.apiOverride?.enabled ? chat.apiOverride : {};
+    const api = {
+      proxyUrl: override.proxyUrl || state.apiConfig.proxyUrl,
+      apiKey: override.apiKey || state.apiConfig.apiKey,
+      model: override.model || state.apiConfig.model
+    };
+    if (!api.proxyUrl || !api.apiKey || !api.model) {
+      showToast('请先配置 API 地址、密钥和模型。', 'error');
+      return;
+    }
+
     voiceCallState.isGroupCall = chat.isGroup;
     voiceCallState.isAwaitingResponse = true;
     voiceCallState.initiator = 'user';
     voiceCallState.activeChatId = chat.id;
+    voiceCallState.callRequester = null;
     voiceCallState.isUserParticipating = true;
+    const request = { controller: new AbortController() };
+    outgoingVoiceCall = request;
+    request.timeout = setTimeout(() => {
+      if (finishOutgoingVoiceCall(request)) showToast('语音通话请求超时，请重试。', 'error');
+    }, VOICE_CALL_DECISION_TIMEOUT_MS);
 
-    if (chat.isGroup) {
-      document.getElementById('outgoing-call-avatar').src = chat.settings.myAvatar || defaultMyGroupAvatar;
-      document.getElementById('outgoing-call-name').textContent = chat.settings.myNickname || '我';
-    } else {
-      document.getElementById('outgoing-call-avatar').src = chat.settings.aiAvatar || defaultAvatar;
-      document.getElementById('outgoing-call-name').textContent = chat.name;
+    let participants;
+    try {
+      showOutgoingCallScreen('voice', chat);
+      participants = await getVoiceCallDecision(chat, api, request.controller.signal);
+    } catch (error) {
+      if (finishOutgoingVoiceCall(request)) {
+        console.error('处理语音通话请求失败:', error);
+        showToast('语音通话未能接通，请重试。', 'error');
+      }
+      return;
     }
-    document.querySelector('#outgoing-call-screen .caller-text').textContent = chat.isGroup ? "正在呼叫所有成员..." : "正在呼叫...";
-    showScreen('outgoing-call-screen');
 
-    const requestMessage = {
-      role: 'system',
-      content: chat.isGroup ?
-        `[系统提示：用户 (${chat.settings.myNickname || '我'}) 发起了群语音通话请求。请你们各自决策，并使用 "group_voice_response" 指令，设置 "decision" 为 "join" 或 "decline" 来回应。]` :
-        `[系统提示：用户向你发起了语音通话请求。请根据你的人设，使用 "voice_call_response" 指令，并设置 "decision" 为 "accept" 或 "reject" 来回应。]`,
-      timestamp: Date.now(),
-      isHidden: true,
-    };
-    chat.history.push(requestMessage);
-    await db.chats.put(chat);
+    if (outgoingVoiceCall !== request) return;
+    const screen = document.getElementById('outgoing-call-screen');
+    if (state.activeChatId !== chat.id || screen.dataset.callType !== 'voice' || !screen.classList.contains('active')) {
+      finishOutgoingVoiceCall(request);
+      return;
+    }
+    if (participants !== null) {
+      finishOutgoingVoiceCall(request, true);
+      voiceCallState.participants = participants;
+      await startVoiceCall();
+      return;
+    }
 
-    await triggerAiResponse();
+    finishOutgoingVoiceCall(request);
+    if (chat.isGroup) {
+      showToast('无人接听群聊邀请。');
+      return;
+    }
+    const message = { role: 'assistant', content: window.RemarkNames.callDeclined(chat, '语音'), timestamp: Date.now() };
+    chat.history.push(message);
+    try {
+      await db.chats.put(chat);
+    } catch (error) {
+      chat.history = chat.history.filter(entry => entry !== message);
+      console.error('保存语音通话拒绝结果失败:', error);
+      showToast('对方拒绝了语音通话。');
+      return;
+    }
+    if (state.activeChatId === chat.id && document.getElementById('chat-interface-screen').classList.contains('active')) {
+      renderChatInterface(chat.id);
+    }
   }
 
   async function startVoiceCall() {
@@ -1006,6 +1282,10 @@ ${linkedContents}
     const endCallText = `语音通话结束，时长 ${durationText}`;
 
     const chat = state.chats[voiceCallState.activeChatId];
+    const apiOperation = globalThis.ApiCallInspector?.step(null, null, {
+      path: '聊天 → 语音通话', chat, trigger: '结束通话',
+      target: { id: voiceCallState.startTime, type: '本次语音通话' }
+    });
     if (chat) {
       const participantsData = [];
       if (voiceCallState.isGroupCall) {
@@ -1070,7 +1350,7 @@ ${linkedContents}
         return `${sender}: ${h.content}`;
       }).join('\n');
 
-      summarizeCallTranscript(chat.id, callTranscriptForAI);
+      summarizeCallTranscript(chat.id, callTranscriptForAI, apiOperation);
 
       const hiddenReactionInstruction = {
         role: 'system',
@@ -1090,7 +1370,7 @@ ${linkedContents}
 
     if (chat) {
       openChat(chat.id);
-      triggerAiResponse();
+      triggerAiResponse({ chatId: chat.id, apiOperation, apiPath: '聊天 → 语音通话', apiAction: '生成通话结束后的聊天回复' });
     }
   }
 
@@ -1176,7 +1456,10 @@ ${linkedContents}
     if (allWorldBookIds.length > 0) {
       const linkedContents = allWorldBookIds.map(bookId => {
         const worldBook = state.worldBooks.find(wb => wb.id === bookId);
-        return worldBook && worldBook.content ? `\n\n## 世界书: ${worldBook.name}\n${worldBook.content}` : '';
+        const content = Array.isArray(worldBook?.content)
+          ? worldBook.content.filter(entry => entry.enabled !== false).map(entry => entry.content).filter(Boolean).join('\n\n')
+          : worldBook?.content;
+        return content ? `\n\n## 世界书: ${worldBook.name}\n${content}` : '';
       }).filter(Boolean).join('');
         if (linkedContents) {
           worldBookContent = `# --- 世界书 (World Book) ---
@@ -1284,6 +1567,9 @@ ${worldBookContent}
 
     const callTimeContext = window.TimeAwareness?.buildLocalContext(chat);
     if (callTimeContext) inCallPrompt += `\n\n${callTimeContext}`;
+    if (window.CharacterNetwork) inCallPrompt = await window.CharacterNetwork.complete(inCallPrompt, chat, {
+      baseline: worldBookContent, members: voiceCallState.isGroupCall ? voiceCallState.participants : undefined
+    });
     const callGuidance = window.GenerationAdjustments ? await window.GenerationAdjustments.prepare(chat, { manual: !!userInput }) : null;
     if (callGuidance) inCallPrompt += callGuidance.block;
     const messagesForApi = [{
@@ -1305,13 +1591,18 @@ ${worldBookContent}
     }
 
     const requestSessionId = voiceCallSessionId;
+    const apiTrace = globalThis.ApiCallInspector?.step(null, userInput ? '回复通话发言' : '生成通话发言', {
+      path: '聊天 → 语音通话', chat, trigger: userInput ? '用户发言' : undefined,
+      target: { id: voiceCallState.startTime || requestSessionId, type: '本次语音通话' }, message: voiceCallState.callHistory.findLast(message => message.role === 'user')
+    });
     abortCallRequest(voiceCallRequestController);
     const requestController = new AbortController();
     voiceCallRequestController = requestController;
     try {
       let isGemini = proxyUrl === GEMINI_API_URL;
       let geminiConfig = toGeminiRequestData(model, apiKey, inCallPrompt, messagesForApi)
-      const response = isGemini ? await fetch(geminiConfig.url, { ...geminiConfig.data, signal: requestController.signal }) : await fetch(`${proxyUrl}/v1/chat/completions`, {
+      const response = isGemini ? await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace, signal: requestController.signal }) : await fetch(`${proxyUrl}/v1/chat/completions`, {
+        apiTrace,
         method: 'POST',
         signal: requestController.signal,
         headers: {
@@ -1321,7 +1612,7 @@ ${worldBookContent}
         body: JSON.stringify({
           model: model,
           messages: messagesForApi,
-          temperature: state.globalSettings.apiTemperature || 0.8,
+          temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.8,
           ...(state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined ? { top_p: state.globalSettings.apiTopP } : {}),
           ...(state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens !== undefined ? { max_tokens: state.globalSettings.apiMaxTokens } : {}),
           ...(state.globalSettings.apiPresencePenaltyEnabled && state.globalSettings.apiPresencePenalty !== undefined ? { presence_penalty: state.globalSettings.apiPresencePenalty } : {}),
@@ -1447,14 +1738,9 @@ ${worldBookContent}
     if (!chat) return;
 
 
-    let displayNameForUI;
-    if (chat.isGroup) {
-
-      displayNameForUI = getDisplayNameInGroup(chat, characterOriginalName);
-    } else {
-
-      displayNameForUI = chat.name;
-    }
+    const { user } = window.RemarkNames.participantNames(chat);
+    const target = window.RemarkNames.eventName(chat, characterOriginalName);
+    const event = `${user}拍了拍${target}`;
 
     const phoneScreen = document.getElementById('phone-screen');
     phoneScreen.classList.remove('pat-animation');
@@ -1463,7 +1749,7 @@ ${worldBookContent}
 
 
     const suffix = await showCustomPrompt(
-      `你拍了拍 "${displayNameForUI}"`,
+      event,
       "（可选）输入后缀",
       "",
       "text"
@@ -1471,30 +1757,17 @@ ${worldBookContent}
 
     if (suffix === null) return;
 
-    // 获取用户昵称，如果是 {{user}} 则使用 "你"
-    let myNickname = state.qzoneSettings.nickname;
-    if (!myNickname || myNickname === '{{user}}') {
-      myNickname = '你';
-    }
-
-    // 如果是群聊，使用群昵称
-    if (chat.isGroup) {
-      myNickname = chat.settings.myNickname || '你';
-    }
-
-
-
-    const visibleMessageContent = `${myNickname} 拍了拍 "${displayNameForUI}" ${suffix.trim()}`;
+    const ending = suffix.trim();
     const visibleMessage = {
       role: 'system',
       type: 'pat_message',
-      content: visibleMessageContent,
+      ...window.RemarkNames.userNameNotice(chat, '', `拍了拍${target}${ending ? ` ${ending}` : ''}`),
       timestamp: Date.now()
     };
     chat.history.push(visibleMessage);
 
 
-    const hiddenMessageContent = `[系统提示：用户（${myNickname}）刚刚拍了拍你（${characterOriginalName}）${suffix.trim()}。请你对此作出回应。]`;
+    const hiddenMessageContent = `[系统提示：${visibleMessage.content}。请对此作出回应。]`;
     const hiddenMessage = {
       role: 'system',
       content: hiddenMessageContent,
@@ -1520,20 +1793,12 @@ ${worldBookContent}
     void phoneScreen.offsetWidth;
     phoneScreen.classList.add('pat-animation');
 
-    // 获取用户昵称，如果是 {{user}} 则使用 "你"
-    let myNickname = state.qzoneSettings.nickname;
-    if (!myNickname || myNickname === '{{user}}') {
-      myNickname = '你';
-    }
-
-    // 如果是群聊，使用群昵称
-    if (chat.isGroup) {
-      myNickname = chat.settings.myNickname || '你';
-    }
+    const { user } = window.RemarkNames.participantNames(chat);
+    const event = `${user}拍了拍自己`;
 
     // 弹出输入框让用户输入拍自己的后缀
     const suffix = await showCustomPrompt(
-      `${myNickname} 拍了拍自己`,
+      event,
       "输入拍一拍后缀",
       "",
       "text"
@@ -1542,17 +1807,17 @@ ${worldBookContent}
     if (suffix === null) return;
 
     // 创建可见的拍一拍消息
-    const visibleMessageContent = `${myNickname} 拍了拍自己 ${suffix.trim()}`;
+    const ending = suffix.trim();
     const visibleMessage = {
       role: 'system',
       type: 'pat_message',
-      content: visibleMessageContent,
+      ...window.RemarkNames.userNameNotice(chat, '', `拍了拍自己${ending ? ` ${ending}` : ''}`),
       timestamp: Date.now()
     };
     chat.history.push(visibleMessage);
 
     // 创建隐藏的系统提示，让AI知道用户拍了自己
-    const hiddenMessageContent = `[系统提示：用户（${myNickname}）刚刚拍了拍自己${suffix.trim()}。你可以对此作出回应或评论。]`;
+    const hiddenMessageContent = `[系统提示：${visibleMessage.content}。可以对此作出回应或评论。]`;
     const hiddenMessage = {
       role: 'system',
       content: hiddenMessageContent,
@@ -1592,13 +1857,19 @@ ${worldBookContent}
     // 判断当前是视频通话还是语音通话
     const isVideoCall = videoCallState.isActive || document.getElementById('video-call-screen').classList.contains('active');
     const currentCallState = isVideoCall ? videoCallState : voiceCallState;
+    const isPrivateVideo = isVideoCall && !currentCallState.isGroupCall;
+    if (isPrivateVideo && videoCallRequestController) return;
+    const sessionId = videoCallSessionId;
     
     const message = currentCallState.callHistory.find(m => m.timestamp === timestampToEdit);
     if (!message) return;
 
     hideCallMessageActions();
 
-    let contentForEditing = message.content;
+    let contentForEditing = isPrivateVideo
+      ? currentCallState.callHistory.filter(entry => entry.timestamp === timestampToEdit)
+        .map(entry => getVideoCallMessageText(entry.content)).join(' ')
+      : message.content;
 
     if (currentCallState.isGroupCall && message.role === 'assistant') {
       const parts = message.content.split(': ');
@@ -1614,7 +1885,7 @@ ${worldBookContent}
       'textarea'
     );
 
-    if (newContent !== null) {
+    if (newContent !== null && (!isPrivateVideo || sessionId === videoCallSessionId)) {
       await saveEditedCallMessage(timestampToEdit, newContent, isVideoCall);
     }
   }
@@ -1622,6 +1893,8 @@ ${worldBookContent}
 
   async function saveEditedCallMessage(timestamp, newContent, isVideoCall = true) {
     const currentCallState = isVideoCall ? videoCallState : voiceCallState;
+    const isPrivateVideo = isVideoCall && !currentCallState.isGroupCall;
+    if (isPrivateVideo && videoCallRequestController) return;
     const message = currentCallState.callHistory.find(m => m.timestamp === timestamp);
     
     if (message) {
@@ -1633,7 +1906,13 @@ ${worldBookContent}
         const senderName = parts[0];
         finalContent = `${senderName}: ${newContent}`;
       }
-      message.content = finalContent;
+      if (isPrivateVideo && message.videoType === 'narration') {
+        // 编辑合并旁白时，用编辑结果替换这组原始片段。
+        currentCallState.callHistory = currentCallState.callHistory.filter(entry => entry === message || entry.timestamp !== timestamp);
+      }
+      message.content = isPrivateVideo && Array.isArray(message.content)
+        ? [{ type: 'text', text: finalContent }, ...message.content.filter(part => part?.type === 'image_url')]
+        : finalContent;
       if (!isVideoCall) updateVoiceCallDraftMessage(timestamp, finalContent);
 
       const messageBubble = document.querySelector(`.call-message-bubble[data-timestamp="${timestamp}"]`);
@@ -1653,22 +1932,30 @@ ${worldBookContent}
 
   async function deleteCallMessage() {
     if (!activeCallMessageTimestamp) return;
+    const timestampToDelete = activeCallMessageTimestamp;
+    const sessionId = videoCallSessionId;
+    const isVideoCall = videoCallState.isActive || document.getElementById('video-call-screen').classList.contains('active');
+    const currentCallState = isVideoCall ? videoCallState : voiceCallState;
+    const isPrivateVideo = isVideoCall && !currentCallState.isGroupCall;
+    if (isPrivateVideo && videoCallRequestController) return;
 
     const confirmed = await showCustomConfirm('删除消息', '确定要删除这条通话消息吗？', {
       confirmButtonClass: 'btn-danger'
     });
-    if (confirmed) {
-      const timestampToDelete = activeCallMessageTimestamp;
+    if (confirmed && (!isPrivateVideo || (sessionId === videoCallSessionId && !videoCallRequestController))) {
       hideCallMessageActions();
-
-      // 判断当前是视频通话还是语音通话
-      const isVideoCall = videoCallState.isActive || document.getElementById('video-call-screen').classList.contains('active');
-      const currentCallState = isVideoCall ? videoCallState : voiceCallState;
 
       const messageIndex = currentCallState.callHistory.findIndex(m => m.timestamp === timestampToDelete);
       window.cancelCallMessageTts?.(currentCallState.activeChatId, timestampToDelete);
       if (messageIndex > -1) {
-        currentCallState.callHistory.splice(messageIndex, 1);
+        if (isPrivateVideo) {
+          if (currentCallState.callHistory.findLast(message => message.role === 'user')?.timestamp === timestampToDelete) {
+            document.getElementById('video-call-main').querySelector('.video-call-reply-error')?.remove();
+          }
+          currentCallState.callHistory = currentCallState.callHistory.filter(message => message.timestamp !== timestampToDelete);
+        } else {
+          currentCallState.callHistory.splice(messageIndex, 1);
+        }
       }
       if (!isVideoCall) deleteVoiceCallDraftMessage(timestampToDelete);
 
@@ -1699,6 +1986,7 @@ ${worldBookContent}
   window.triggerAiInCallAction = triggerAiInCallAction;
   window.toggleCallButtons = toggleCallButtons;
   window.handleInitiateVoiceCall = handleInitiateVoiceCall;
+  window.cancelOutgoingCall = cancelOutgoingCall;
   window.startVoiceCall = startVoiceCall;
   window.minimizeVoiceCall = minimizeVoiceCall;
   window.restoreVoiceCall = restoreVoiceCall;

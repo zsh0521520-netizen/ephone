@@ -4,10 +4,13 @@
   async function showAdvancedExportImportModal() {
     // 定义数据类别及其对应的表
     const dataCategories = {
-      '聊天与消息': ['chats'],
+      '聊天与消息': ['chats', 'videoAttachments', 'imageReferences'],
+      '情侣空间': ['localStorage'],
       '空间与社交': ['qzoneSettings', 'qzonePosts', 'qzoneAlbums', 'qzonePhotos', 'qzoneGroups', 'doubanPosts'],
-      '世界书与预设': ['worldBooks', 'worldBookCategories', 'presets', 'presetCategories', 'personaPresets'],
-      'API与配置': ['apiConfig', 'apiPresets', 'soundPresets', 'globalSettings', 'renderingRules', 'naiPresets'],
+      '世界书与预设': ['worldBooks', 'worldBookCategories', 'presets', 'presetCategories', 'personaPresets', 'chatSettingsPresets', 'thoughtChainPresets'],
+      'API与配置': ['apiConfig', 'apiPresets', 'secondaryApiPresets', 'soundPresets', 'globalSettings', 'renderingRules', 'naiPresets', 'browserSettings'],
+      '模型讨论与生成偏好': ['modelDiscussions', 'modelDiscussionEntries', 'generationPreferences'],
+      '模型调用记录': ['apiInspectorCalls', 'apiInspectorRules', 'apiInspectorSettings'],
       '贴纸与表情': ['userStickers', 'stickerCategories', 'stickerVisionCache', 'customAvatarFrames'],
       '音乐与媒体': ['musicLibrary', 'readingLibrary', 'watchTogetherPlaylist'],
       '记忆与记录': ['memories', 'callRecords', 'favorites'],
@@ -16,12 +19,18 @@
       'NPC与故事': ['npcs', 'npcGroups', 'grAuthors', 'grStories'],
       '快捷回复': ['quickReplies', 'quickReplyCategories'],
       '邮件系统': ['emails', 'mailThreads', 'mailContacts', 'mailAccounts', 'mailEvents', 'mailPublicBoxes', 'mailSettings'],
+      '信息与短信': ['smsSettings', 'smsContacts', 'smsMessages', 'smsMemories', 'smsJobs'],
+      '健康与专注': ['periodRecords', 'periodSettings', 'periodNotificationSettings', 'focusSessions', 'focusStats', 'focusMessages', 'focusActiveState', 'focusEvents'],
+      '后台守护': ['replyTasks', 'keepAliveAssets'],
       'MCP连接': ['mcpConnections', 'mcpActivities', 'mcpSettings'],
       '外观设置': ['appearancePresets', 'customWidgetPackages', 'customWidgetInstances']
     };
+    const classified = new Set(Object.values(dataCategories).flat());
+    const otherTables = Object.keys(getBackupTables()).filter(name => !classified.has(name));
+    if (otherTables.length) dataCategories['其他资料'] = otherTables;
 
     // 需要按角色/群聊过滤的数据类别
-    const chatRelatedCategories = ['聊天与消息', '空间与社交', '记忆与记录'];
+    const chatRelatedCategories = ['聊天与消息', '情侣空间', '空间与社交', '记忆与记录', '模型讨论与生成偏好'];
 
     // 重置选中的角色/群聊
     advancedExportSelectedChats = [];
@@ -473,9 +482,7 @@
 
   // 导出选定的表（支持按角色/群聊过滤）
   async function exportSelectedTables(tables, categoryNames, selectedChatIds = []) {
-    await showCustomAlert("正在准备...", "正在读取选定的数据，请稍候...");
-
-    try {
+    return runLocalBackupExport(async () => {
       const sanitizeMemorySecrets = value => JSON.parse(JSON.stringify(value, (key, child) => {
         if (key === 'embeddingApiKey' || key === '_retrievalCache') return undefined;
         return child;
@@ -492,21 +499,28 @@
       };
 
       let totalRecords = 0;
+      const backupTables = getBackupTables();
       for (const tableName of tables) {
-        if (db[tableName]) {
-          let tableData = await db.table(tableName).toArray();
+        if (tableName === 'localStorage') {
+          const values = exportCoupleSpaceLocalStorage();
+          backupData.data.localStorage = isFiltered ? filterCoupleSpaceBackup(values, selectedChatIds) : values;
+          totalRecords += Object.keys(backupData.data.localStorage).length;
+        } else if (tableName === 'browserSettings') {
+          backupData.data.browserSettings = readBackupStorage(isBrowserBackupKey);
+          totalRecords += Object.keys(backupData.data.browserSettings).length;
+        } else if (Object.hasOwn(backupTables, tableName)) {
+          let tableData = await backupTables[tableName].toArray();
           
           // 根据选中的角色/群聊过滤数据
           if (isFiltered) {
             tableData = filterDataByChatIds(tableName, tableData, selectedChatIds);
           }
           
-          // 导出时移除API历史记录
           if (tableName === 'chats') {
-            tableData = removeApiHistoryFromChats(tableData);
             tableData = tableData.map(sanitizeMemorySecrets);
           }
-          
+          tableData = await Promise.all(tableData.map(row => encodeBackupRow(tableName, row)));
+
           backupData.data[tableName] = tableData;
           totalRecords += tableData.length;
           console.log(`已打包表: ${tableName}, 记录数: ${tableData.length}${isFiltered ? ' (已过滤)' : ''}`);
@@ -521,6 +535,7 @@
         backupData.data.chatMemories = memoryChats.map(chat => ({
           chatId: chat.id,
           chatName: chat.name,
+          groupMemory: window.GroupMemory?.transfer(chat) || null,
           longTermMemory: JSON.parse(JSON.stringify(chat.longTermMemory || [])),
           normalMemory: window.normalMemoryManager?.transfer(chat) || null,
           structuredMemory: chat.structuredMemory ? JSON.parse(JSON.stringify(chat.structuredMemory)) : null,
@@ -531,6 +546,9 @@
           memoryArchives: chat.memoryArchives ? sanitizeMemorySecrets(chat.memoryArchives) : [],
           memorySettings: {
             memoryMode: chat.settings?.memoryMode,
+            groupMemoryMode: chat.settings?.groupMemoryMode,
+            groupMemoryAllowLinks: chat.settings?.groupMemoryAllowLinks,
+            groupMemoryNpcIds: chat.settings?.groupMemoryNpcIds,
             enableStructuredMemory: chat.settings?.enableStructuredMemory,
             enableAutoMemory: chat.settings?.enableAutoMemory,
             autoMemoryInterval: chat.settings?.autoMemoryInterval,
@@ -546,22 +564,16 @@
       }
       );
 
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
       const categoryLabel = categoryNames.join('-');
       const filterLabel = isFiltered ? `-${selectedChatIds.length}项` : '';
-      link.download = `EPhone-Advanced-Export-${categoryLabel}${filterLabel}-${new Date().toISOString().split('T')[0]}.json`;
-      link.click();
-      URL.revokeObjectURL(url);
+      const filename = `EPhone-Advanced-Export-${categoryLabel}${filterLabel}-${new Date().toISOString().split('T')[0]}.json`;
+      await saveLocalBackupBlob(blob, filename);
 
-      const filterMsg = isFiltered ? `（已按 ${selectedChatIds.length} 个角色/群聊筛选）` : '';
-      await showCustomAlert('导出成功', `已成功导出 ${tables.length} 个数据表，共 ${totalRecords} 条记录！${filterMsg}`);
-
-    } catch (error) {
-      console.error("高级导出数据时出错:", error);
-      await showCustomAlert('导出失败', `发生了一个错误: ${error.message}`);
-    }
+      if (!window.EPhoneMobileBackupFiles && !window.EPhoneMobileFiles) {
+        const filterMsg = isFiltered ? `（已按 ${selectedChatIds.length} 个角色/群聊筛选）` : '';
+        await showCustomAlert('导出成功', `已成功导出 ${tables.length} 个数据表，共 ${totalRecords} 条记录！${filterMsg}`);
+      }
+    });
   }
 
   // 根据角色/群聊ID过滤数据
@@ -579,6 +591,13 @@
           post.authorId === 'user'
         );
       
+      case 'videoAttachments':
+      case 'imageReferences':
+      case 'modelDiscussions':
+      case 'modelDiscussionEntries':
+        return tableData.filter(record => selectedChatIds.includes(record.chatId));
+      case 'generationPreferences':
+        return tableData.filter(record => record.scope === 'global' || selectedChatIds.includes(record.chatId));
       case 'memories':
         // 过滤长期记忆
         return tableData.filter(memory => selectedChatIds.includes(memory.chatId));
@@ -652,14 +671,14 @@
     const tableStats = [];
     let totalRecords = 0;
     for (const tableName in data) {
-      const count = Array.isArray(data[tableName]) ? data[tableName].length : 1;
+      const count = Array.isArray(data[tableName]) ? data[tableName].length : Object.keys(data[tableName] || {}).length;
       totalRecords += count;
-      tableStats.push({ table: tableName, count });
+      tableStats.push({ table: backupDataLabels[tableName] || tableName, count });
     }
 
     const statsHTML = tableStats.map(stat => `
       <div style="padding: 8px; background: rgba(255,255,255,0.5); border-radius: 6px; margin: 5px 0;">
-        <span style="font-weight: bold;">${stat.table}</span>: ${stat.count} 条记录
+        <span style="font-weight: bold;">${escapeHTML(stat.table)}</span> · ${stat.count} 条记录
       </div>
     `).join('');
 
@@ -688,7 +707,7 @@
         ">
           <h2 style="margin: 0 0 15px 0; font-size: 20px; color: #333;">高级导入确认</h2>
           <div style="margin: 15px 0;">
-            <p style="margin: 10px 0;"><strong>导出类别：</strong>${categories.join('、')}</p>
+            <p style="margin: 10px 0;"><strong>导出类别：</strong>${escapeHTML(categories.join('、'))}</p>
             <p style="margin: 10px 0;"><strong>总记录数：</strong>${totalRecords} 条</p>
             <div style="margin-top: 15px;">
               <strong>包含的数据表：</strong>
@@ -761,6 +780,7 @@
     try {
       let importedTables = 0;
       let importedRecords = 0;
+      const backupTables = getBackupTables();
 
       for (const tableName in data) {
         if (tableName === 'mcpSecrets') continue;
@@ -769,6 +789,7 @@
           for (const record of records) {
             const chat = state.chats[record.chatId];
             if (!chat) continue;
+            if (record.groupMemory && window.GroupMemory) chat.groupMemory = window.GroupMemory.merge(chat, record.groupMemory);
             if (window.normalMemoryManager?.locks.has(chat)) throw new Error('请先暂停该角色的普通记忆梳理再导入备份');
             window.normalMemoryManager?.validateState(record.normalMemory);
             chat.longTermMemory = Array.isArray(chat.longTermMemory) ? chat.longTermMemory : [];
@@ -807,18 +828,12 @@
           if (records.length) importedTables++;
           continue;
         }
-        if (db[tableName]) {
-          const tableData = data[tableName];
-          if (Array.isArray(tableData) && tableData.length > 0) {
-            // 使用 bulkPut 来合并数据（如果有主键冲突会覆盖）
-            await db.table(tableName).bulkPut(tableData);
-            importedTables++;
-            importedRecords += tableData.length;
-            console.log(`已导入表 ${tableName}: ${tableData.length} 条记录`);
-          }
-        } else {
-          console.warn(`表 ${tableName} 不存在于当前数据库中，跳过`);
-        }
+        if (!['localStorage', 'browserSettings'].includes(tableName) && !Object.hasOwn(backupTables, tableName)) continue;
+        const count = Array.isArray(data[tableName]) ? data[tableName].length : Object.keys(data[tableName] || {}).length;
+        if (!count) continue;
+        await restoreBackupData({ [tableName]: data[tableName] });
+        importedTables++;
+        importedRecords += count;
       }
 
       // 导入成功，询问用户是否刷新页面

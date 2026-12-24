@@ -59,6 +59,7 @@ async function callVisionAPI(imageUrl) {
   let response;
 
   try {
+    const apiTrace = globalThis.ApiCallInspector?.step(null, "识别表情内容", { path: "表情包 → 识图" });
     if (isGemini) {
       // Gemini API 需要先下载图片转为base64
       const imageResponse = await fetch(imageUrl);
@@ -89,6 +90,7 @@ async function callVisionAPI(imageUrl) {
       };
 
       response = await fetch(`${proxyUrl}/${model}:generateContent?key=${apiKey}`, {
+        apiTrace,
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
@@ -117,6 +119,7 @@ async function callVisionAPI(imageUrl) {
       };
 
       response = await fetch(`${proxyUrl}/v1/chat/completions`, {
+        apiTrace,
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

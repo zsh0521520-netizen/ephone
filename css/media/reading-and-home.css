@@ -158,6 +158,114 @@
            #reading-content.reading-theme-white { background:#fff !important; color:#1c1c1e !important; }
            #reading-content.reading-theme-dark { background:#171717 !important; color:#dedbd5 !important; }
 
+           #reading-content .reading-source {
+               user-select: text;
+               -webkit-user-select: text;
+           }
+
+           #reading-content mark { color: inherit; background: transparent; }
+           #reading-content .reading-char-highlight { background: #e0ad4152; }
+           #reading-content .reading-note-highlight { text-decoration: underline 2px #4d9a90; cursor: pointer; }
+           #reading-content .reading-cutoff-highlight { box-shadow: 2px 0 #4d9a90; }
+           #reading-content [data-reading-sent-end] { box-shadow: 2px 0 #b88020; }
+
+           .reading-discussion-tools {
+               display: flex;
+               flex: 0 0 auto;
+               flex-wrap: wrap;
+               align-items: center;
+               gap: 2px 8px;
+               padding: 2px 12px;
+               border-top: 1px solid var(--border-color);
+           }
+
+           .reading-discussion-tools [hidden],
+           .reading-discussion-tools[hidden],
+           .reading-notes-content [hidden] { display: none; }
+
+           .reading-discussion-tools button,
+           .reading-note-list button,
+           #reading-note-cutoff {
+               min-height: 32px;
+               border: 0;
+               border-radius: 6px;
+               padding: 4px 5px;
+               color: var(--text-primary);
+               background: transparent;
+               font-size: 12px;
+               cursor: pointer;
+           }
+
+           .reading-discussion-tools button:disabled {
+               color: var(--text-secondary);
+               cursor: default;
+           }
+
+           #reading-char-position { margin-inline-end: auto; }
+           #reading-open-notes, #reading-note-cutoff { color: var(--accent-color); }
+
+           .reading-settings-option {
+               display: flex;
+               align-items: center;
+               justify-content: space-between;
+               gap: 12px;
+               padding: 9px 0;
+               cursor: pointer;
+           }
+
+           .reading-settings-option small {
+               display: block;
+               margin-top: 3px;
+               color: var(--text-secondary);
+           }
+
+           .reading-settings-option input {
+               width: 19px;
+               height: 19px;
+               flex: none;
+               accent-color: var(--accent-color);
+           }
+
+           #reading-notes-modal .reading-notes-content {
+               height: auto;
+               max-height: 82%;
+               max-width: 430px;
+           }
+
+           .reading-note-list {
+               display: grid;
+               max-height: 125px;
+               overflow: auto;
+               margin-bottom: 12px;
+               border-bottom: 1px solid var(--border-color);
+           }
+
+           .reading-note-list button { text-align: start; overflow-wrap: anywhere; }
+           .reading-note-anchor { display: flex; align-items: start; gap: 8px; margin-bottom: 12px; }
+           .reading-note-anchor button { flex: none; }
+           .reading-note-anchor blockquote {
+               flex: 1;
+               margin: 0;
+               padding-inline-start: 8px;
+               border-inline-start: 2px solid #b88020;
+               color: var(--text-secondary);
+               font-size: 13px;
+               overflow-wrap: anywhere;
+           }
+
+           #reading-note-input {
+               display: block;
+               width: 100%;
+               margin-top: 6px;
+               box-sizing: border-box;
+               font-size: 16px;
+               resize: vertical;
+           }
+
+           #reading-note-status { margin: 6px 0 0; color: var(--text-secondary); font-size: 12px; }
+           #reading-notes-modal .reading-note-actions { flex-wrap: wrap; gap: 6px; }
+           #reading-notes-modal .reading-note-actions button { flex: 1 0 auto; }
+
            .reading-chapter-heading {
                margin: 8px 0 22px;
                text-align: center;

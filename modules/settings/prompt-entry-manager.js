@@ -48,8 +48,8 @@
   const variableScopes = {
     summary: ['总结设定', '角色名', '用户昵称', '用户人设', '角色人设', '现有记忆', '时间范围', '分类说明', '对话记录'],
     single: [
-      'chat.originalName', 'chat.name', 'aiAgeContext', 'aiPersona', 'latestThoughtContext', 'worldBookContent',
-      'memoryContextForPrompt', 'multiLayeredSummaryContext', 'todoListContext', 'periodSummaryContext', 'myNickname',
+      'chat.originalName', 'chat.name', 'aiAgeContext', 'aiPersona', 'latestThoughtContext', 'worldBookContent', 'characterNetworkContext',
+      'memoryContextForPrompt', 'linkedMemoryContext', 'multiLayeredSummaryContext', 'todoListContext', 'periodSummaryContext', 'myNickname',
       'myPersona', 'userStatus', 'userProfileContext', 'nameHistoryContext', 'timePerceptionContext', 'weatherContext',
       'timeContext', 'musicContextStr', 'readingContextStr', 'contactsList', 'postsContext', 'groupContext', 'gomokuContext',
       'sharedContext', 'callTranscriptContext', 'synthMusicInstruction', 'narratorInstruction', 'kinshipContext',
@@ -62,7 +62,7 @@
     group: [
       'memberNames', 'membersWithContacts', 'chat.name', 'myNickname', 'myOriginalName', 'myPersona', 'userStatus',
       'bilingualModeGroupContext', 'groupTimePerceptionInstruction', 'groupTimeContextText', 'groupLongTimeNoSeeContext',
-      'groupCrossChatInstruction', 'readingContextStr', 'worldBookContent', 'longTermMemoryContext', 'memoryModeContext',
+      'groupCrossChatInstruction', 'readingContextStr', 'worldBookContent', 'characterNetworkContext', 'longTermMemoryContext', 'memoryModeContext',
       'multiLayeredSummaryContext_group', 'linkedMemoryContext', 'musicContext', 'sharedContext', 'groupAvatarLibraryContext',
       'stickerContext', 'forbiddenNamesContext', 'callTranscriptContext', 'synthMusicInstruction', 'narratorInstruction',
       'thoughtChainContextHead', 'thoughtChainContextMiddle', 'novelAiImageGroupContext', 'googleImagenGroupContext',
@@ -71,26 +71,24 @@
     ],
     offline: [
       'chat.originalName', 'presetContext', 'aiAgeContext', 'aiPersona', 'myPersona', 'timePerceptionContext',
-      'worldBookContent', 'longTermMemoryContext', 'linkedMemoryContext', 'historySliceStr', 'formatRules', 'minLength',
+      'worldBookContent', 'characterNetworkContext', 'longTermMemoryContext', 'linkedMemoryContext', 'historySliceStr', 'formatRules', 'minLength',
       'maxLength', 'currencyExchangeContext', 'char_avatar', 'user_avatar', 'char_name', 'char_remark', 'user_name',
       'user_nickname', 'thoughtChainContextHead', 'thoughtChainContextMiddle'
     ],
     group_offline: [
-      'presetContext', 'membersList', 'myPersona', 'timePerceptionContext', 'worldBookContent', 'longTermMemoryContext',
+      'presetContext', 'membersList', 'myPersona', 'timePerceptionContext', 'worldBookContent', 'characterNetworkContext', 'longTermMemoryContext',
       'linkedMemoryContext', 'historySliceStr', 'formatRules', 'minLength', 'maxLength', 'memberNames', 'membersWithContacts',
       'chat.name', 'myNickname', 'myOriginalName', 'userStatus', 'currencyExchangeContext', 'char_avatar', 'user_avatar',
       'char_name', 'char_remark', 'user_name', 'user_nickname', 'thoughtChainContextHead', 'thoughtChainContextMiddle'
     ]
   };
-  variableScopes.thoughts = variableScopes.single.slice();
-  const unavailableByScope = {
-    group_offline: new Set(['presetContext', 'membersList', 'timePerceptionContext', 'historySliceStr', 'formatRules', 'minLength', 'maxLength'])
-  };
+  variableScopes.thoughts = variableScopes.single.filter(name => !['linkedMemoryContext', 'characterNetworkContext'].includes(name));
 
   const variableDescriptions = {
     'chat.originalName': '角色本名', 'chat.name': '聊天备注名或群名称', aiPersona: '角色人设', myPersona: '用户人设',
     myNickname: '用户在当前聊天中的昵称', myOriginalName: '用户本名', userStatus: '用户当前状态',
-    worldBookContent: '当前生效的世界书内容', memoryContextForPrompt: '当前记忆内容', longTermMemoryContext: '长期记忆内容',
+    worldBookContent: '当前生效的世界书内容', characterNetworkContext: '当前角色知道的人脉关系及适用资料范围',
+    memoryContextForPrompt: '当前记忆内容', longTermMemoryContext: '长期记忆内容',
     linkedMemoryContext: '关联记忆内容', historySliceStr: '当前对话历史', timePerceptionContext: '时间感知上下文',
     weatherContext: '天气上下文', thoughtsPrompt: '当前心声提示词', thoughtChainContextHead: '思维链头部内容',
     thoughtChainContextMiddle: '思维链中部内容', stickerContext: '可用表情包上下文', formatRules: '当前输出格式规则',
@@ -176,6 +174,20 @@
     }).sort((a, b) => a.order - b.order).map((item, index) => ({ ...item, order: index }));
   }
 
+  function updateItemOrder(items) {
+    items.forEach((item, index) => { item.order = index; });
+  }
+
+  function moveItem(items, from, to) {
+    const previousFirst = items[0];
+    const [moved] = items.splice(from, 1);
+    items.splice(to, 0, moved);
+    if (items[0] !== previousFirst && !previousFirst.separatorBefore) {
+      previousFirst.separatorBefore = '\n\n';
+    }
+    updateItemOrder(items);
+  }
+
   function compose(items) {
     return normalizeItems(items).filter(item => item.enabled && item.content.trim()).map((item, index) => `${index > 0 ? item.separatorBefore : ''}${item.content}`).join('');
   }
@@ -212,12 +224,10 @@
   }
 
   function getVariables(scope) {
-    const unavailable = unavailableByScope[scope] || new Set();
     const fixed = (variableScopes[scope] || []).map(name => ({
       name,
       description: variableDescriptions[name] || '当前场景运行时变量',
-      dynamic: false,
-      unavailable: unavailable.has(name)
+      dynamic: false
     }));
     const chat = window.state?.activeChatId ? window.state.chats?.[window.state.activeChatId] : null;
     if ((scope === 'thoughts' || scope === 'single') && chat?.customThoughts) {
@@ -230,7 +240,7 @@
 
   function unknownVariables(scope, content) {
     const variables = getVariables(scope);
-    const known = new Set(variables.filter(item => !item.unavailable).map(item => item.name));
+    const known = new Set(variables.map(item => item.name));
     return [...new Set([...String(content || '').matchAll(/\{\{([^{}]+)\}\}/g)].map(match => match[1].trim()).filter(name => !known.has(name)))];
   }
 
@@ -287,7 +297,12 @@
       card.querySelector('.prompt-entry-main').addEventListener('click', open);
       card.querySelector('.prompt-entry-main').addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } });
       card.querySelector('.prompt-entry-edit').addEventListener('click', open);
-      card.querySelector('input[type="checkbox"]').addEventListener('change', event => { item.enabled = event.target.checked; render(scope); });
+      card.querySelector('input[type="checkbox"]').addEventListener('change', event => {
+        const current = instance.items.find(candidate => candidate.id === item.id);
+        if (!current) return;
+        current.enabled = event.target.checked;
+        render(scope);
+      });
       card.addEventListener('dragstart', () => { dragged = { scope, id: item.id }; card.classList.add('is-dragging'); });
       card.addEventListener('dragend', () => { dragged = null; card.classList.remove('is-dragging'); });
       card.addEventListener('dragover', event => { if (dragged?.scope === scope) event.preventDefault(); });
@@ -297,8 +312,7 @@
         const from = instance.items.findIndex(candidate => candidate.id === dragged.id);
         const to = instance.items.findIndex(candidate => candidate.id === item.id);
         if (from < 0 || to < 0) return;
-        const moved = instance.items.splice(from, 1)[0];
-        instance.items.splice(to, 0, moved);
+        moveItem(instance.items, from, to);
         render(scope);
       });
     });
@@ -365,7 +379,8 @@
   function openEditor(scope, itemId) {
     const instance = instances.get(scope);
     if (!instance) return;
-    const existing = itemId ? instance.items.find(item => item.id === itemId) : null;
+    const getItemIndex = () => instance.items.findIndex(item => item.id === itemId);
+    const existing = itemId ? instance.items[getItemIndex()] : null;
     const draft = existing ? { ...existing } : normalizeItem({ name: '', content: '', enabled: true, source: 'custom' }, instance.items.length);
     const modal = ensureModal();
     const dialog = modal.querySelector('.prompt-entry-dialog');
@@ -375,7 +390,7 @@
         <label class="prompt-entry-field">条目名称<input class="prompt-entry-name" type="text" maxlength="80" value="${escapeHtml(draft.name)}" placeholder="例如：角色身份与核心设定"></label>
         <label class="prompt-entry-field">备注（不会发送给模型）<input class="prompt-entry-note" type="text" maxlength="160" value="${escapeHtml(draft.note)}" placeholder="可选"></label>
         <div class="prompt-entry-editor-tools"><span class="prompt-entry-editor-info"></span><button class="prompt-entry-insert-var" type="button">插入变量</button></div>
-        <label class="prompt-entry-field">内容<textarea class="prompt-entry-content" spellcheck="false" placeholder="输入提示词内容…">${escapeHtml(draft.content)}</textarea></label>
+        <label class="prompt-entry-field">内容<textarea class="prompt-entry-content" spellcheck="false" placeholder="输入提示词内容…"></textarea></label>
       </div>
       <div class="prompt-entry-dialog-footer">
         ${existing ? '<button class="prompt-entry-delete" type="button">删除</button><button class="prompt-entry-duplicate" type="button">复制</button><button class="prompt-entry-up" type="button">上移</button><button class="prompt-entry-down" type="button">下移</button>' : ''}
@@ -385,6 +400,8 @@
     const nameInput = dialog.querySelector('.prompt-entry-name');
     const noteInput = dialog.querySelector('.prompt-entry-note');
     const contentInput = dialog.querySelector('.prompt-entry-content');
+    contentInput.value = draft.content;
+    const initialFields = { name: nameInput.value, note: noteInput.value, content: contentInput.value };
     const info = dialog.querySelector('.prompt-entry-editor-info');
     const updateInfo = () => {
       const unknown = unknownVariables(scope, contentInput.value);
@@ -392,7 +409,7 @@
     };
     updateInfo();
     contentInput.addEventListener('input', updateInfo);
-    const hasChanges = () => nameInput.value !== draft.name || noteInput.value !== draft.note || contentInput.value !== draft.content;
+    const hasChanges = () => nameInput.value !== initialFields.name || noteInput.value !== initialFields.note || contentInput.value !== initialFields.content;
     const requestClose = async () => {
       if (hasChanges() && window.showCustomConfirm) {
         const leave = await window.showCustomConfirm('放弃修改', '当前条目有未保存内容，确定关闭吗？');
@@ -403,23 +420,43 @@
     dialog.querySelector('.prompt-entry-close').addEventListener('click', requestClose);
     dialog.querySelector('.prompt-entry-cancel').addEventListener('click', requestClose);
     dialog.querySelector('.prompt-entry-insert-var').addEventListener('click', () => openVariables(scope, contentInput));
-    dialog.querySelector('.prompt-entry-save').addEventListener('click', () => {
+    const readValidFields = () => {
       const name = nameInput.value.trim();
       const content = contentInput.value;
       if (!name || !content.trim()) {
         window.showToast?.('条目名称和内容不能为空');
-        return;
+        return null;
       }
-      draft.name = name;
-      draft.note = noteInput.value.trim();
-      draft.content = content;
-      if (existing) Object.assign(existing, draft);
-      else instance.items.push(draft);
+      return { name, note: noteInput.value.trim(), content };
+    };
+    dialog.querySelector('.prompt-entry-save').addEventListener('click', () => {
+      const fields = readValidFields();
+      if (!fields) return;
+      if (existing) {
+        const current = instance.items[getItemIndex()];
+        if (!current) return;
+        Object.assign(current, fields);
+      } else {
+        instance.items.push({ ...draft, ...fields });
+      }
       render(scope);
       closeModal();
       window.showToast?.('提示词条目已保存');
     });
     if (existing) {
+      const upButton = dialog.querySelector('.prompt-entry-up');
+      const downButton = dialog.querySelector('.prompt-entry-down');
+      const updateMoveButtons = () => {
+        const index = getItemIndex();
+        upButton.disabled = index <= 0;
+        downButton.disabled = index < 0 || index === instance.items.length - 1;
+      };
+      const refreshAfterAction = () => {
+        render(scope);
+        if (hasChanges()) updateMoveButtons();
+        else closeModal();
+      };
+      updateMoveButtons();
       dialog.querySelector('.prompt-entry-delete').addEventListener('click', async () => {
         const confirmed = window.showCustomConfirm ? await window.showCustomConfirm('删除条目', `确定删除“${existing.name}”吗？`) : false;
         if (!confirmed) return;
@@ -429,23 +466,33 @@
         window.showToast?.('条目已删除');
       });
       dialog.querySelector('.prompt-entry-duplicate').addEventListener('click', () => {
-        const index = instance.items.indexOf(existing);
-        instance.items.splice(index + 1, 0, normalizeItem({ ...existing, id: makeId(), name: `${existing.name} 副本`, source: 'custom' }, index + 1));
-        render(scope);
-        closeModal();
+        const index = getItemIndex();
+        if (index < 0) return;
+        const current = instance.items[index];
+        const fields = hasChanges() ? readValidFields() : current;
+        if (!fields) return;
+        instance.items.splice(index + 1, 0, {
+          ...current,
+          name: `${fields.name} 副本`,
+          note: fields.note,
+          content: fields.content,
+          id: makeId(),
+          separatorBefore: current.separatorBefore || '\n\n',
+          source: 'custom'
+        });
+        updateItemOrder(instance.items);
+        refreshAfterAction();
         window.showToast?.('已复制条目');
       });
       const move = offset => {
-        const index = instance.items.indexOf(existing);
-        const target = Math.max(0, Math.min(instance.items.length - 1, index + offset));
-        if (target === index) return;
-        instance.items.splice(index, 1);
-        instance.items.splice(target, 0, existing);
-        render(scope);
-        closeModal();
+        const index = getItemIndex();
+        const target = index + offset;
+        if (index < 0 || target < 0 || target >= instance.items.length) return;
+        moveItem(instance.items, index, target);
+        refreshAfterAction();
       };
-      dialog.querySelector('.prompt-entry-up').addEventListener('click', () => move(-1));
-      dialog.querySelector('.prompt-entry-down').addEventListener('click', () => move(1));
+      upButton.addEventListener('click', () => move(-1));
+      downButton.addEventListener('click', () => move(1));
     }
     setTimeout(() => (existing ? contentInput : nameInput).focus(), 0);
   }
@@ -462,7 +509,7 @@
     const draw = query => {
       const normalized = query.trim().toLowerCase();
       const filtered = variables.filter(item => !normalized || item.name.toLowerCase().includes(normalized) || item.description.includes(query));
-      list.innerHTML = filtered.map(item => `<div class="prompt-variable-item${item.unavailable ? ' is-unavailable' : ''}"><div><code>{{${escapeHtml(item.name)}}}</code><small>${escapeHtml(item.description)}${item.dynamic ? ' · 当前角色动态变量' : ''}${item.unavailable ? ' · 当前调用链尚未提供值' : ''}</small></div><button type="button" data-variable="${escapeHtml(item.name)}">${targetTextarea ? '插入' : '复制'}</button></div>`).join('') || '<div class="prompt-entry-empty">没有匹配的变量</div>';
+      list.innerHTML = filtered.map(item => `<div class="prompt-variable-item"><div><code>{{${escapeHtml(item.name)}}}</code><small>${escapeHtml(item.description)}${item.dynamic ? ' · 当前角色动态变量' : ''}</small></div><button type="button" data-variable="${escapeHtml(item.name)}">${targetTextarea ? '插入' : '复制'}</button></div>`).join('') || '<div class="prompt-entry-empty">没有匹配的变量</div>';
       list.querySelectorAll('button[data-variable]').forEach(button => button.addEventListener('click', async () => {
         const token = `{{${button.dataset.variable}}}`;
         if (targetTextarea) {
@@ -496,7 +543,8 @@
     const dialog = modal.querySelector('.prompt-entry-dialog');
     dialog.innerHTML = `
       <div class="prompt-entry-dialog-header"><strong>${escapeHtml(scopeConfig[scope].label)} · 最终模板预览</strong><button class="prompt-entry-close" type="button">关闭</button></div>
-      <div class="prompt-entry-dialog-body"><div class="prompt-entry-stats">${content.length} 字 · ${unresolved.length ? `${unresolved.length} 个变量待检查` : '变量格式正常'}</div><pre class="prompt-preview-output">${escapeHtml(content || '（没有启用的有效条目；实际调用会沿用现有默认提示词 Fallback）')}</pre></div>`;
+      <div class="prompt-entry-dialog-body"><div class="prompt-entry-stats">${content.length} 字 · ${unresolved.length ? `${unresolved.length} 个变量待检查` : '变量格式正常'}</div><pre class="prompt-preview-output"></pre></div>`;
+    dialog.querySelector('.prompt-preview-output').textContent = content || '（没有启用的有效条目；实际调用会沿用现有默认提示词 Fallback）';
     modal.classList.add('visible');
     dialog.querySelector('.prompt-entry-close').addEventListener('click', closeModal);
   }

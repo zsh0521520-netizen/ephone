@@ -8,7 +8,7 @@
 //       loadBookFromLibrary、addGreenRiverToShelf、removeGreenRiverFromShelf、
 //       deleteBookFromLibrary、processImportedText、makeDraggable、
 //       minimizeReadingRoom、restoreReadingRoom、debounce、
-//       formatReadingStateForAI、updateReadingContextOnScroll
+//       prepareReadingRequest、updateReadingContextOnScroll
 // ============================================================
 
 (function () {
@@ -16,13 +16,16 @@
 
   // ========== 闭包变量 ==========
 
-  let readingState = {};
+  const readingState = {};
+  let renderedPage;
+  let lastRequestOrder = 0;
 
   function getReadingDisplaySettings(chatFontSize) {
+    const defaults = { fontSize: Number(chatFontSize) || 13, lineHeight: 1.8, theme: 'default', spoilerProtection: true, spoilerPrompt: true };
     try {
-      return Object.assign({ fontSize: Number(chatFontSize) || 13, lineHeight: 1.8, theme: 'default' }, JSON.parse(localStorage.getItem('reading-display-settings') || '{}'));
+      return { ...defaults, ...JSON.parse(localStorage.getItem('reading-display-settings') || '{}') };
     } catch (_) {
-      return { fontSize: Number(chatFontSize) || 13, lineHeight: 1.8, theme: 'default' };
+      return defaults;
     }
   }
 
@@ -42,15 +45,17 @@
     const windowEl = document.getElementById('reading-window');
     const restoreBtn = document.getElementById('reading-restore-btn');
 
-    let session = readingState[chatId];
+    const session = readingState[chatId];
 
 
     if (session && session.isActive) {
+      overlay.style.display = 'flex';
       if (session.isMinimized) {
         restoreReadingRoom();
+      } else if (renderedPage?.session !== session) {
+        renderReadingRoom(chatId);
       }
-
-      overlay.style.display = 'flex';
+      updateReadingContextOnScroll();
       return;
     }
 
@@ -77,7 +82,7 @@
     windowEl.style.top = `${top}px`;
     windowEl.style.left = `${left}px`;
     windowEl.style.transform = '';
-
+    updateReadingContextOnScroll();
   }
 
 
@@ -90,10 +95,11 @@
       currentPage: 0,
       totalPages: 0,
       linesPerPage: 15,
-      currentSnippet: '',
       structuredPages: [],
       isStructuredStory: false,
-      currentChapterTitle: ''
+      currentChapterTitle: '',
+      annotations: { notes: [] },
+      page: null
     };
   }
 
@@ -138,6 +144,7 @@
 
 
     readingState[chatId].isActive = false;
+    document.getElementById('reading-notes-modal').classList.remove('visible');
     console.log("读书会话已关闭。");
   }
 
@@ -145,62 +152,65 @@
 
 
 
+  function getReadingPage(session, number) {
+    const start = number * session.linesPerPage;
+    const units = session.isStructuredStory
+      ? session.structuredPages[number] || []
+      : session.contentLines.slice(start, start + session.linesPerPage).map(text => ({ text }));
+    const separator = session.isStructuredStory ? '\n\n' : '\n';
+    return { ...ReadingPage.create(units, separator), number, separator };
+  }
+
   function renderReadingRoom(chatId) {
     const session = readingState[chatId];
     if (!session) return;
 
-    // --- 【新增/修改部分开始】 ---
-    // 1. 获取当前聊天的字体设置
-    const chat = state.chats[chatId];
-    // 默认 13px，如果有设置则使用设置值
-    const fontSize = (chat && chat.settings && chat.settings.fontSize) ? chat.settings.fontSize : 13;
-
     const contentEl = document.getElementById('reading-content');
-
-    // 2. 将字体大小应用到读书容器
-    applyReadingDisplaySettings(contentEl, getReadingDisplaySettings(fontSize));
-    // --- 【新增/修改部分结束】 ---
+    applyReadingDisplaySettings(contentEl, getReadingDisplaySettings(state.chats[chatId]?.settings?.fontSize));
 
     const titleEl = document.getElementById('reading-title');
-    // const contentEl = document.getElementById('reading-content'); // 这行上面已经获取了，可以注释掉或删除
     const pageIndicator = document.getElementById('page-indicator');
     const prevBtn = document.getElementById('prev-page-btn');
     const nextBtn = document.getElementById('next-page-btn');
 
     titleEl.textContent = session.title;
 
-    if (session.isStructuredStory && session.structuredPages.length > 0) {
-      contentEl.innerHTML = '';
-      const page = session.structuredPages[session.currentPage] || [];
-      page.forEach(unit => {
-        const element = document.createElement(unit.type === 'title' ? 'h3' : 'p');
-        element.className = unit.type === 'title' ? 'reading-chapter-heading' : 'reading-structured-paragraph';
-        element.textContent = unit.text;
-        if (unit.paragraphId) element.dataset.paragraphId = unit.paragraphId;
-        if (unit.type === 'paragraph') element.dataset.readingText = unit.text;
-        element.dataset.chapterId = unit.chapterId || '';
-        if (unit.type === 'paragraph' && unit.comments?.length) {
-          const commentButton = document.createElement('button');
-          commentButton.className = 'reading-comment-button';
-          commentButton.textContent = `💬 ${unit.comments.length}`;
-          commentButton.title = '查看段评';
-          commentButton.onclick = () => showCustomAlert('段评', unit.comments.map(comment => `${comment.name || '读者'}：${comment.content || ''}`).join('\n\n'));
-          element.appendChild(commentButton);
-        }
-        contentEl.appendChild(element);
-      });
-      const firstParagraph = page.find(unit => unit.type === 'paragraph');
-      session.currentChapterTitle = firstParagraph?.chapterTitle || page.find(unit => unit.type === 'title')?.chapterTitle || '';
-      session.currentSnippet = page.filter(unit => unit.type === 'paragraph').slice(0, 3).map(unit => unit.text).join('\n');
-    } else if (session.contentLines.length === 0) {
+    const page = getReadingPage(session, session.currentPage);
+    const previous = session.page;
+    const samePage = previous?.number === session.currentPage && previous.key === page.key;
+    session.page = { ...page, seen: samePage ? previous.seen : [] };
+    renderedPage = { chatId, session };
+    const oldScroll = samePage ? previous.scrollTop ?? contentEl.scrollTop : 0;
+    session.currentChapterTitle = page.sources[0]?.chapterTitle || '';
+    contentEl.replaceChildren();
+    if (!page.sources.length) {
       contentEl.innerHTML = '<p style="text-align:center; padding-top:50px; color:#888;">点击"导入"按钮，<br>从本地.txt文件或网络URL加载书籍内容。</p>';
-      session.totalPages = 0;
-      session.currentPage = 0;
-    } else {
-      const startLine = session.currentPage * session.linesPerPage;
-      const endLine = startLine + session.linesPerPage;
-      contentEl.textContent = session.contentLines.slice(startLine, endLine).join('\n');
     }
+    page.sources.forEach((unit, index) => {
+      const source = document.createElement('span');
+      source.className = 'reading-source';
+      source.dataset.start = unit.start;
+      if (!session.isStructuredStory) {
+        if (index) contentEl.append(page.separator);
+        contentEl.append(source);
+        return;
+      }
+      const paragraph = document.createElement(unit.type === 'title' ? 'h3' : 'p');
+      paragraph.className = unit.type === 'title' ? 'reading-chapter-heading' : 'reading-structured-paragraph';
+      paragraph.append(source);
+      if (unit.type === 'paragraph' && unit.comments?.length) {
+        const button = document.createElement('button');
+        button.className = 'reading-comment-button';
+        button.textContent = `💬 ${unit.comments.length}`;
+        button.title = '查看段评';
+        button.onclick = () => showCustomAlert('段评', unit.comments.map(comment => `${comment.name || '读者'}：${comment.content || ''}`).join('\n\n'));
+        paragraph.append(button);
+      }
+      contentEl.append(paragraph);
+    });
+    renderReadingMarks(session);
+    contentEl.scrollTop = oldScroll;
+    updateReadingContextOnScroll();
 
     pageIndicator.textContent = session.totalPages > 0
       ? `${session.currentPage + 1} / ${session.totalPages}${session.currentChapterTitle ? ` · ${session.currentChapterTitle}` : ''}`
@@ -213,15 +223,11 @@
   // 保留下方的 async 版本
 
   async function showPrevPage() {
-    const session = readingState[state.activeChatId];
+    const chatId = state.activeChatId;
+    const session = readingState[chatId];
     if (session && session.currentPage > 0) {
-      session.currentPage--;
-      renderReadingRoom(state.activeChatId);
-      document.getElementById('reading-content').scrollTop = 0;
-      await saveReadingProgress(session.activeBookId, session.currentPage);
-
-
-      if (typeof notifyAiOfPageTurn === 'function') await notifyAiOfPageTurn(state.activeChatId, session);
+      await goToReadingPage(chatId, session.currentPage - 1);
+      if (typeof notifyAiOfPageTurn === 'function') await notifyAiOfPageTurn(chatId, session);
     }
   }
 
@@ -343,6 +349,7 @@
   async function handleBookFileUpload(event) {
     const file = event.target.files[0];
     if (!file) return;
+    const chatId = state.activeChatId;
 
     try {
 
@@ -359,7 +366,7 @@
         lastOpened: Date.now()
       });
 
-      await loadBookFromLibrary(newBookId);
+      if (state.activeChatId === chatId) await loadBookFromLibrary(newBookId);
       if (document.getElementById('reading-library-modal').classList.contains('visible')) {
         renderBookLibrary();
       }
@@ -376,6 +383,7 @@
     if (!chatId) return;
     const session = readingState[chatId];
     if (!session || session.totalPages <= 1) return;
+    const bookId = session.activeBookId;
 
     const targetPageStr = await showCustomPrompt(
       '页面跳转',
@@ -392,22 +400,28 @@
       return;
     }
 
-    session.currentPage = targetPage - 1;
-    renderReadingRoom(chatId);
-
-    saveReadingProgress(session.activeBookId, session.currentPage);
+    if (state.activeChatId === chatId && readingState[chatId] === session && session.activeBookId === bookId) {
+      await goToReadingPage(chatId, targetPage - 1);
+    }
   }
 
+  function goToReadingPage(chatId, page) {
+    const session = readingState[chatId];
+    session.currentPage = page;
+    renderReadingRoom(chatId);
+    return saveReadingProgress(session.activeBookId, page, chatId);
+  }
 
-  async function saveReadingProgress(bookId, pageNumber) {
+  async function saveReadingProgress(bookId, pageNumber, chatId = state.activeChatId) {
     if (!bookId) return;
     try {
-      const book = await db.readingLibrary.get(bookId);
-      const currentPagesByChat = Object.assign({}, book?.currentPagesByChat || {});
-      if (state.activeChatId) currentPagesByChat[state.activeChatId] = pageNumber;
-      await db.readingLibrary.update(bookId, {
-        currentPage: pageNumber,
-        currentPagesByChat
+      await db.transaction('rw', db.readingLibrary, async () => {
+        const book = await db.readingLibrary.get(bookId);
+        if (!book) return;
+        await db.readingLibrary.update(bookId, {
+          currentPage: pageNumber,
+          currentPagesByChat: { ...book.currentPagesByChat, [chatId]: pageNumber }
+        });
       });
     } catch (error) {
       console.error(`保存书籍(ID: ${bookId})的阅读进度失败:`, error);
@@ -415,15 +429,11 @@
   }
 
   async function showNextPage() {
-    const session = readingState[state.activeChatId];
+    const chatId = state.activeChatId;
+    const session = readingState[chatId];
     if (session && session.currentPage < session.totalPages - 1) {
-      session.currentPage++;
-      renderReadingRoom(state.activeChatId);
-      document.getElementById('reading-content').scrollTop = 0;
-      await saveReadingProgress(session.activeBookId, session.currentPage);
-
-
-      if (typeof notifyAiOfPageTurn === 'function') await notifyAiOfPageTurn(state.activeChatId, session);
+      await goToReadingPage(chatId, session.currentPage + 1);
+      if (typeof notifyAiOfPageTurn === 'function') await notifyAiOfPageTurn(chatId, session);
     }
   }
 
@@ -484,7 +494,9 @@
   // 找到 loadBookFromLibrary 函数，替换整个函数
   async function loadBookFromLibrary(bookId) {
     const chatId = state.activeChatId;
-    if (!chatId) return;
+    const session = readingState[chatId];
+    if (!session?.isActive) return;
+    const load = session.load = Symbol();
 
     let book = await db.readingLibrary.get(bookId);
     if (!book) {
@@ -543,8 +555,12 @@
     }
     // -------------------------------------
 
-    const session = readingState[chatId];
+    if (state.activeChatId !== chatId || readingState[chatId] !== session || !session.isActive || session.load !== load) return;
+    const latestBook = await db.readingLibrary.get(bookId);
+    if (state.activeChatId !== chatId || readingState[chatId] !== session || !session.isActive || session.load !== load || !latestBook) return;
+    session.page = null;
     session.activeBookId = bookId;
+    session.annotations = { notes: [], ...latestBook.readingAnnotationsByChat?.[chatId] };
     session.title = book.title;
     session.isStructuredStory = Boolean(book.linkedStoryId && Array.isArray(book.structuredChapters));
     session.structuredPages = session.isStructuredStory ? buildStructuredReadingPages(book.structuredChapters) : [];
@@ -555,9 +571,8 @@
     // 如果总页数为0，至少设为1
     if (session.totalPages === 0) session.totalPages = 1;
 
-    session.currentPage = book.currentPagesByChat && Object.prototype.hasOwnProperty.call(book.currentPagesByChat, chatId)
-      ? Number(book.currentPagesByChat[chatId]) || 0
-      : Number(book.currentPage) || 0;
+    const pagesByChat = latestBook.currentPagesByChat;
+    session.currentPage = Math.trunc(Number(pagesByChat ? pagesByChat[chatId] : latestBook.currentPage)) || 0;
 
     // 防止页码越界（比如同步后内容变短了，虽然一般是变长）
     if (session.currentPage >= session.totalPages) {
@@ -567,7 +582,6 @@
 
     renderReadingRoom(chatId);
 
-    document.getElementById('reading-content').scrollTop = 0;
     document.getElementById('reading-library-modal').classList.remove('visible');
   }
 
@@ -693,6 +707,9 @@
     if (!chatId) return;
 
     const session = readingState[chatId];
+    session.page = null;
+    session.activeBookId = undefined;
+    session.annotations = { notes: [] };
     session.title = title.replace(/\.txt$/i, '');
     session.isStructuredStory = false;
     session.structuredPages = [];
@@ -819,6 +836,7 @@
     const session = readingState[state.activeChatId];
     if (!session || !session.isActive) return;
 
+    updateReadingContextOnScroll();
     document.getElementById('reading-window').classList.add('minimized');
     document.getElementById('reading-restore-btn').style.display = 'flex';
     session.isMinimized = true;
@@ -829,11 +847,24 @@
     const session = readingState[state.activeChatId];
     if (!session || !session.isActive) return;
 
+    document.getElementById('reading-overlay').style.display = 'flex';
     document.getElementById('reading-restore-btn').style.display = 'none';
     document.getElementById('reading-window').classList.remove('minimized');
     session.isMinimized = false;
+    if (renderedPage?.session !== session) renderReadingRoom(state.activeChatId);
+    updateReadingContextOnScroll();
   }
 
+  function switchReadingChat(nextChatId) {
+    if (nextChatId === state.activeChatId) return;
+    updateReadingContextOnScroll();
+    document.getElementById('reading-overlay').style.display = 'none';
+    document.getElementById('reading-notes-modal').classList.remove('visible');
+    if (!readingState[nextChatId]?.isMinimized) return;
+    document.getElementById('reading-overlay').style.display = 'flex';
+    document.getElementById('reading-restore-btn').style.display = 'flex';
+    document.getElementById('reading-window').classList.add('minimized');
+  }
 
 
 
@@ -849,109 +880,243 @@
 
 
 
-  function formatReadingStateForAI(chatId) {
-    const session = readingState[chatId];
-
-
-    if (!session || !session.isActive) {
-      return "";
-    }
-
-    const title = session.title || '未知书籍';
-    let contentForAI = '';
-    let contextLabel = '';
-
-    const selection = window.getSelection ? window.getSelection() : null;
-    const readingContent = document.getElementById('reading-content');
-    const selectedText = selection && readingContent && selection.rangeCount > 0 && readingContent.contains(selection.anchorNode)
-      ? selection.toString().trim().slice(0, 2000)
-      : '';
-
-    if (selectedText) {
-      contentForAI = selectedText;
-      contextLabel = '用户刚刚选中的原文';
-    } else if (session.currentSnippet && session.currentSnippet.trim()) {
-      contentForAI = session.currentSnippet;
-      contextLabel = '你正在阅读的段落';
-    } else if (session.contentLines.length > 0) {
-      const startLine = session.currentPage * session.linesPerPage;
-      const endLine = startLine + session.linesPerPage;
-      contentForAI = session.contentLines.slice(startLine, endLine).join('\n').substring(0, 1200);
-      contextLabel = '当前页内容摘要';
-    } else {
-      contentForAI = '(无内容)';
-      contextLabel = '内容';
-    }
-    return `
-    - **书名**: 《${title}》
-    ${session.currentChapterTitle ? `- **当前章节**: ${session.currentChapterTitle}` : ''}
-    - **${contextLabel}**: "${contentForAI}${contentForAI.length >= 1200 ? '…' : ''}"
-    #一起读书模式 | 行为铁律
-    1.  **角色定位**: 你【不是】书中的任何角色，你是【你自己】(${state.chats[chatId]?.originalName || 'AI角色'})，正在和用户一起【阅读和讨论】这本书。
-    2.  **行为准则**: 你的回复【必须】是作为读者的【感想、评论、提问或联想】。你可以：
-        -   分享你对当前段落的看法。
-        -   对书中的角色或情节发表评论。
-        -   向用户提问，询问TA对内容的看法。
-        -   根据书本内容，联想到你自己的经历或记忆。
-    3.  **严禁**: 你的回复【绝对禁止】使用书中角色的口吻和人称！【绝对禁止】扮演书中的任何角色！【绝对禁止】续写或模仿书中的情节！你必须时刻记住，你只是一个读者。    
-`;
+  function matchesPage(anchor, page) {
+    return Boolean(anchor && page && anchor.page === page.number && anchor.key === page.key);
   }
 
-
+  function renderReadingMarks(session) {
+    const { page, annotations } = session;
+    const sent = annotations.lastSent;
+    const cutoff = annotations.cutoff;
+    ReadingPage.paint(
+      document.getElementById('reading-content'), page,
+      matchesPage(sent, page) ? sent.ranges : [],
+      annotations.notes.filter(note => matchesPage(note, page)),
+      matchesPage(cutoff, page) ? cutoff.offset : null
+    );
+    document.getElementById('reading-discussion-tools').hidden = !page.text.trim();
+    const status = document.getElementById('reading-char-position');
+    status.disabled = !sent || sent.page >= session.totalPages;
+    status.textContent = sent ? `CHAR 已读到这里 · 第 ${sent.page + 1} 页` : 'CHAR 尚未收到正文';
+    document.getElementById('reading-clear-cutoff').hidden = !matchesPage(cutoff, page);
+  }
 
   function updateReadingContextOnScroll() {
     const chatId = state.activeChatId;
-    if (!chatId || !readingState[chatId]) return;
-
     const session = readingState[chatId];
+    if (!session?.isActive || session.isMinimized || renderedPage?.chatId !== chatId || renderedPage.session !== session) return;
     const container = document.getElementById('reading-content');
-
-    if (!container) return;
-
-    if (session.isStructuredStory) {
-      const containerRect = container.getBoundingClientRect();
-      const visible = Array.from(container.querySelectorAll('.reading-structured-paragraph')).filter(element => {
-        const rect = element.getBoundingClientRect();
-        return rect.bottom > containerRect.top && rect.top < containerRect.bottom;
-      });
-      if (visible.length) session.currentSnippet = visible.map(element => element.dataset.readingText || element.textContent).join('\n').slice(0, 1600);
-      return;
-    }
-
-
-    const chat = state.chats[chatId];
-
-    const fontSize = (chat && chat.settings && chat.settings.fontSize) ? chat.settings.fontSize : 13;
-
-    const approximateLineHeight = fontSize * 1.6;
-
-    const scrollTop = container.scrollTop;
-    const clientHeight = container.clientHeight;
-    const scrollBottom = scrollTop + clientHeight;
-
-
-    const firstVisibleLine = Math.floor(scrollTop / approximateLineHeight);
-    const lastVisibleLine = Math.ceil(scrollBottom / approximateLineHeight);
-
-
-    const absoluteStartIndex = (session.currentPage * session.linesPerPage) + firstVisibleLine;
-    const absoluteEndIndex = (session.currentPage * session.linesPerPage) + lastVisibleLine;
-
-    if (absoluteStartIndex < 0 || absoluteStartIndex >= session.contentLines.length) {
-      return;
-    }
-
-
-    const newSnippet = session.contentLines.slice(
-      Math.max(0, absoluteStartIndex),
-      Math.min(session.contentLines.length, absoluteEndIndex)
-    ).join('\n');
-
-    session.currentSnippet = newSnippet;
-
-    // 调试日志（可选，如果你想在控制台看效果）
-    // console.log(`[阅读视口更新] 字体:${fontSize}px, 行高:${approximateLineHeight}, 可见行:${firstVisibleLine}-${lastVisibleLine}`);
+    const visible = ReadingPage.visibleRanges(container);
+    session.page.scrollTop = container.scrollTop;
+    session.page.visible = visible;
+    if (visible.length) session.page.seen = ReadingPage.mergeRanges(session.page.text, [...session.page.seen, ...visible]);
   }
+
+  function prepareReadingRequest(chatId) {
+    const session = readingState[chatId];
+    if (!session?.isActive || !session.page?.text.trim()) return null;
+    const { page, annotations } = session;
+    const settings = getReadingDisplaySettings();
+    let selection;
+    if (state.activeChatId === chatId && !session.isMinimized && renderedPage?.session === session) {
+      updateReadingContextOnScroll();
+      selection = ReadingPage.selection(document.getElementById('reading-content'));
+    }
+    const cutoff = matchesPage(annotations.cutoff, page) ? annotations.cutoff : null;
+    const seen = cutoff?.selection ? ReadingPage.mergeRanges(page.text, [...page.seen, cutoff.selection]) : page.seen;
+    const observed = settings.spoilerProtection === false ? [{ start: 0, end: page.text.length }] : seen;
+    const ranges = ReadingPage.excerpt(page.text, selection ? [selection] : observed, cutoff?.offset);
+    const text = ranges.map(({ start, end }) => page.text.slice(start, end)).join('\n…\n');
+    const label = selection ? '用户刚刚选中的原文' : '本次可讨论的正文';
+    const context = `
+    - **书名**: 《${session.title || '未知书籍'}》
+    - **页码**: 第 ${page.number + 1} 页
+    - **${label}**: ${text ? JSON.stringify(text) : '（这次没有提供正文）'}
+    # 一起读书
+    你正在以自己的身份和用户共读。用读者的视角分享感想、评论或提问，保持角色人设，避免扮演书中人物或续写原作。
+${settings.spoilerPrompt === false ? '' : '    # 防剧透\n    只根据本次提供的原文和用户明确谈到的内容讨论。即使认识原作，也不要透露片段之外的剧情、人物身份、反转或结局。没有收到正文时，可以先请用户说说读到了哪里。\n'}`;
+    const order = lastRequestOrder = Math.max(Date.now(), lastRequestOrder + 1);
+    return { chatId, session, bookId: session.activeBookId, context, excerpt: { page: page.number, key: page.key, ranges, order } };
+  }
+
+  async function saveReadingAnnotation(chatId, bookId, field, update) {
+    if (bookId) {
+      await db.transaction('rw', db.readingLibrary, async () => {
+        const book = await db.readingLibrary.get(bookId);
+        if (!book) return;
+        const byChat = book.readingAnnotationsByChat || {};
+        const annotations = byChat[chatId] || {};
+        await db.readingLibrary.update(bookId, {
+          readingAnnotationsByChat: { ...byChat, [chatId]: { ...annotations, [field]: update(annotations[field]) } }
+        });
+      });
+    }
+    if (readingState[chatId]?.activeBookId === bookId) {
+      const session = readingState[chatId];
+      session.annotations = { ...session.annotations, [field]: update(session.annotations[field]) };
+      if (renderedPage?.session === session) renderReadingMarks(session);
+    }
+  }
+
+  function recordReadingRequest(request) {
+    if (!request?.excerpt.ranges.length) return;
+    const { chatId, bookId, excerpt, session } = request;
+    if (!bookId && (readingState[chatId] !== session || !matchesPage(excerpt, session.page))) return;
+    return saveReadingAnnotation(chatId, bookId, 'lastSent', previous => previous?.order >= excerpt.order ? previous : excerpt)
+      .catch(error => console.warn('保存 CHAR 阅读位置失败:', error));
+  }
+
+  async function locateReadingPosition() {
+    const chatId = state.activeChatId;
+    const session = readingState[chatId];
+    const sent = session?.annotations.lastSent;
+    if (!sent || sent.page >= session.totalPages) return;
+    if (sent.page !== session.currentPage) await goToReadingPage(chatId, sent.page);
+    if (renderedPage?.session !== session || state.activeChatId !== chatId || session.currentPage !== sent.page) return;
+    const container = document.getElementById('reading-content');
+    const marker = container.querySelector('[data-reading-sent-end]');
+    if (marker) {
+      container.scrollTop += marker.getBoundingClientRect().top - container.getBoundingClientRect().top - container.clientHeight / 2;
+    } else {
+      showCustomAlert('阅读位置已变动', '原文更新后，上次的高亮位置无法对应到这一页。');
+    }
+  }
+
+  function openReadingNotes(point, existingId) {
+    const chatId = state.activeChatId;
+    const session = readingState[chatId];
+    if (!session?.page?.text.trim() || renderedPage?.session !== session) return;
+    updateReadingContextOnScroll();
+
+    const { page, activeBookId } = session;
+    const container = document.getElementById('reading-content');
+    const modal = document.getElementById('reading-notes-modal');
+    const input = document.getElementById('reading-note-input');
+    const quote = document.getElementById('reading-note-quote');
+    const list = document.getElementById('reading-note-list');
+    const status = document.getElementById('reading-note-status');
+    const save = document.getElementById('reading-note-save');
+    const share = document.getElementById('reading-note-share');
+    const remove = document.getElementById('reading-note-delete');
+    const cutoff = document.getElementById('reading-note-cutoff');
+    const closeButton = document.getElementById('reading-note-close');
+    const selected = ReadingPage.selection(container);
+    const position = selected?.end ?? (point ?? page.visible?.at(-1)?.end);
+    const draftAnchor = Number.isInteger(position) && position > 0 ? {
+      page: page.number, key: page.key, range: selected || ReadingPage.anchorAt(page, position)
+    } : null;
+    const existing = session.annotations.notes.find(note =>
+      note.id === existingId || (!selected && matchesPage(note, page) && position > note.range.start && position <= note.range.end)
+    );
+    let anchor;
+    let noteId;
+    let busy = false;
+
+    function close() {
+      modal.classList.remove('visible');
+      document.getElementById('reading-open-notes').focus({ preventScroll: true });
+    }
+
+    function choose(note) {
+      noteId = note?.id;
+      anchor = note || draftAnchor;
+      input.value = note?.text || '';
+      quote.textContent = note?.quote || (anchor && page.text.slice(anchor.range.start, anchor.range.end).trim().slice(0, 160))
+        || '请先在正文中选中文字或滚动到要标记的位置。';
+      status.textContent = '';
+      remove.hidden = !noteId;
+      cutoff.disabled = !anchor;
+      save.disabled = !anchor;
+    }
+
+    function renderList() {
+      const items = session.annotations.notes.slice().reverse().map(note => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.textContent = `第 ${note.page + 1} 页 · ${note.text.slice(0, 60)}`;
+        item.addEventListener('click', () => choose(note));
+        return item;
+      });
+      list.replaceChildren(...items);
+      list.hidden = !items.length;
+    }
+
+    function run(action) {
+      return async () => {
+        if (busy || state.activeChatId !== chatId || readingState[chatId] !== session || session.activeBookId !== activeBookId) return;
+        busy = true;
+        status.textContent = '';
+        try {
+          await action();
+        } catch (error) {
+          console.warn('更新阅读笔记失败:', error);
+          status.textContent = '操作失败，请重试。';
+        } finally {
+          busy = false;
+        }
+      };
+    }
+
+    choose(existing);
+    renderList();
+    modal.classList.add('visible');
+    closeButton.onclick = close;
+    closeButton.focus({ preventScroll: true });
+    modal.onkeydown = event => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        close();
+      }
+    };
+    document.getElementById('reading-note-new').onclick = () => choose(null);
+    cutoff.onclick = run(async () => {
+      const target = { page: anchor.page, key: anchor.key, offset: anchor.range.end };
+      if (anchor === draftAnchor && selected) target.selection = selected;
+      if (!matchesPage(target, getReadingPage(session, target.page))) {
+        status.textContent = '原文已更新，请重新选中要标记的位置。';
+        return;
+      }
+      await saveReadingAnnotation(chatId, activeBookId, 'cutoff', () => target);
+      if (state.activeChatId === chatId && session.activeBookId === activeBookId && target.page !== session.currentPage) {
+        await goToReadingPage(chatId, target.page);
+      }
+      close();
+    });
+    save.onclick = run(async () => {
+      const value = input.value.trim();
+      if (!value) {
+        status.textContent = '先写一点笔记再保存。';
+        return;
+      }
+      const note = {
+        page: anchor.page, key: anchor.key, range: anchor.range,
+        id: noteId || (window.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`),
+        quote: quote.textContent, text: value
+      };
+      await saveReadingAnnotation(chatId, activeBookId, 'notes', (notes = []) => [...notes.filter(item => item.id !== note.id), note]);
+      choose(note);
+      renderList();
+      status.textContent = '笔记已保存。';
+    });
+    remove.onclick = run(async () => {
+      const id = noteId;
+      await saveReadingAnnotation(chatId, activeBookId, 'notes', (notes = []) => notes.filter(note => note.id !== id));
+      choose(null);
+      renderList();
+      status.textContent = '已删除笔记。';
+    });
+    share.onclick = run(async () => {
+      const value = input.value.trim();
+      if (!value) {
+        status.textContent = '先写一点笔记再发送。';
+        return;
+      }
+      await window.addUserChatText(state.chats[chatId], `【《${session.title}》阅读笔记】\n${value}`);
+      modal.classList.remove('visible');
+      if (state.activeChatId === chatId) minimizeReadingRoom();
+    });
+  }
+
 
   // ========== 全局暴露 ==========
 
@@ -979,8 +1144,10 @@
   window.minimizeReadingRoom = minimizeReadingRoom;
   window.restoreReadingRoom = restoreReadingRoom;
   window.debounce = debounce;
-  window.formatReadingStateForAI = formatReadingStateForAI;
+  window.prepareReadingRequest = prepareReadingRequest;
+  window.recordReadingRequest = recordReadingRequest;
   window.updateReadingContextOnScroll = updateReadingContextOnScroll;
+  window.switchReadingChat = switchReadingChat;
 
   function openReadingDisplaySettings() {
     const chat = state.chats[state.activeChatId];
@@ -991,9 +1158,13 @@
     const fontValue = document.getElementById('reading-font-size-value');
     const lineValue = document.getElementById('reading-line-height-value');
     const theme = document.getElementById('reading-theme-select');
+    const spoilerProtection = document.getElementById('reading-spoiler-protection');
+    const spoilerPrompt = document.getElementById('reading-spoiler-prompt');
     fontRange.value = settings.fontSize;
     lineRange.value = settings.lineHeight;
     theme.value = settings.theme;
+    spoilerProtection.checked = settings.spoilerProtection !== false;
+    spoilerPrompt.checked = settings.spoilerPrompt !== false;
     fontValue.textContent = `${fontRange.value}px`;
     lineValue.textContent = lineRange.value;
     fontRange.oninput = () => { fontValue.textContent = `${fontRange.value}px`; };
@@ -1001,7 +1172,13 @@
     modal.classList.add('visible');
     document.getElementById('cancel-reading-display-settings').onclick = () => modal.classList.remove('visible');
     document.getElementById('save-reading-display-settings').onclick = () => {
-      localStorage.setItem('reading-display-settings', JSON.stringify({ fontSize: Number(fontRange.value), lineHeight: Number(lineRange.value), theme: theme.value }));
+      localStorage.setItem('reading-display-settings', JSON.stringify({
+        fontSize: Number(fontRange.value),
+        lineHeight: Number(lineRange.value),
+        theme: theme.value,
+        spoilerProtection: spoilerProtection.checked,
+        spoilerPrompt: spoilerPrompt.checked
+      }));
       modal.classList.remove('visible');
       if (state.activeChatId && readingState[state.activeChatId]) renderReadingRoom(state.activeChatId);
     };
@@ -1009,6 +1186,28 @@
   window.openReadingDisplaySettings = openReadingDisplaySettings;
   const readingDisplaySettingsBtn = document.getElementById('reading-display-settings-btn');
   if (readingDisplaySettingsBtn) readingDisplaySettingsBtn.onclick = openReadingDisplaySettings;
+  document.getElementById('reading-char-position')?.addEventListener('click', locateReadingPosition);
+  document.getElementById('reading-open-notes')?.addEventListener('mousedown', event => event.preventDefault());
+  document.getElementById('reading-open-notes')?.addEventListener('click', () => openReadingNotes());
+  document.getElementById('reading-clear-cutoff')?.addEventListener('click', () => {
+    const chatId = state.activeChatId;
+    const session = readingState[chatId];
+    if (!session) return;
+    saveReadingAnnotation(chatId, session.activeBookId, 'cutoff', () => null).catch(() => {
+      showCustomAlert('取消截止点失败', '请重试。');
+    });
+  });
+  document.getElementById('reading-content')?.addEventListener('contextmenu', event => {
+    const container = event.currentTarget;
+    const position = ReadingPage.positionAtPoint(container, event.clientX, event.clientY);
+    if (position === null && !ReadingPage.selection(container)) return;
+    event.preventDefault();
+    openReadingNotes(position);
+  });
+  document.getElementById('reading-content')?.addEventListener('click', event => {
+    const note = event.target.closest('[data-reading-note-id]');
+    if (note && !ReadingPage.selection(event.currentTarget)) openReadingNotes(null, note.dataset.readingNoteId);
+  });
 
   // ========== 从 script.js 迁移：toggleReadingFullscreen ==========
   function toggleReadingFullscreen() {
@@ -1018,6 +1217,7 @@
     if (readingWindow && readingOverlay) {
       readingWindow.classList.toggle('fullscreen');
       readingOverlay.classList.toggle('fullscreen-active');
+      updateReadingContextOnScroll();
     }
   }
   window.toggleReadingFullscreen = toggleReadingFullscreen;

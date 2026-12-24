@@ -1,0 +1,866 @@
+:is(.cn-dialog, .cn-entry) {
+  --cn-surface: #fff;
+  --cn-text: #18181a;
+  --cn-muted: #59595e;
+  --cn-line: #e7e7e9;
+  --cn-outline: #ceced2;
+  --cn-accent: var(--cn-text);
+  --cn-accent-ink: var(--cn-surface);
+  --cn-selected: #f0f0f2;
+  --cn-pressed: #f7f7f8;
+  --cn-danger: #b42331;
+}
+
+body:has(#phone-screen.dark-mode) :is(.cn-dialog, .cn-entry) {
+  --cn-surface: #1c1c1e;
+  --cn-text: #f5f5f7;
+  --cn-muted: #b7b7bf;
+  --cn-line: #38383c;
+  --cn-outline: #57575e;
+  --cn-selected: #323234;
+  --cn-pressed: #272729;
+  --cn-danger: #ff9da6;
+  color-scheme: dark;
+}
+
+.cn-entry {
+  appearance: none;
+  box-sizing: border-box;
+  display: grid;
+  width: 100%;
+  min-height: 48px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cn-text);
+  font: inherit;
+  font-family: var(--user-font-family, inherit);
+  text-align: start;
+  cursor: pointer;
+}
+
+.cn-entry-copy,
+#character-network-dialog :is(.cn-person-copy, .cn-book-copy) {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cn-entry-title {
+  font-size: .9375em;
+  font-weight: 650;
+}
+
+.cn-entry-summary {
+  overflow: hidden;
+  color: var(--cn-muted);
+  font-size: .8125em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cn-entry-icon {
+  position: relative;
+  width: 25px;
+  height: 28px;
+  color: var(--cn-accent);
+}
+
+.cn-entry-icon::before,
+.cn-entry-icon::after {
+  position: absolute;
+  border: 1.5px solid currentColor;
+  content: "";
+}
+
+.cn-entry-icon::before {
+  inset: 3px auto auto 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.cn-entry-icon::after {
+  inset: 14px auto auto 4px;
+  width: 15px;
+  height: 9px;
+  border-radius: 8px 8px 3px 3px;
+}
+
+.cn-chevron {
+  display: block;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-inline: 2px;
+  border: solid var(--cn-muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+
+.cn-dialog {
+  --cn-top: max(14px, var(--safe-top, 0px));
+  --cn-bottom: max(14px, var(--safe-bottom, 0px), var(--keyboard-inset, 0px));
+  --cn-padding: clamp(15px, 5vw, 24px);
+  position: fixed;
+  inset: var(--cn-top) 0 var(--cn-bottom);
+  box-sizing: border-box;
+  width: min(440px, calc(100% - 28px));
+  max-width: none;
+  max-height: min(690px, calc(100dvh - var(--cn-top) - var(--cn-bottom) - 10px));
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 22px;
+  background: var(--cn-surface);
+  color: var(--cn-text);
+  box-shadow: 0 14px 54px rgb(0 0 0 / 20%);
+  font-family: var(--user-font-family, inherit);
+  line-height: 1.45;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.cn-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.cn-dialog::backdrop {
+  background: rgb(0 0 0 / 28%);
+}
+
+body:has(#phone-screen.dark-mode) .cn-dialog::backdrop {
+  background: rgb(0 0 0 / 56%);
+}
+
+.cn-dialog :is(p, h2, h3, pre) {
+  margin: 0;
+}
+
+.cn-dialog :is(.cn-header, .cn-footer) {
+  flex: none;
+  padding-inline: var(--cn-padding);
+}
+
+.cn-dialog .cn-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 13px;
+}
+
+.cn-dialog h2 {
+  min-width: 0;
+  font-size: 1.25em;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+#character-network-dialog h2:focus {
+  outline: none;
+}
+
+#character-network-dialog h3 {
+  font-size: 1em;
+  font-weight: 650;
+}
+
+.cn-dialog .cn-body {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-height: 0;
+  padding: 14px var(--cn-padding) 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--cn-outline) transparent;
+}
+
+.cn-dialog .cn-footer {
+  padding-block: 11px;
+  border-top: 1px solid var(--cn-line);
+}
+
+#character-network-dialog :is(.cn-stack, .cn-list, .cn-books) {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+}
+
+#character-network-dialog .cn-stack {
+  gap: 10px;
+}
+
+.cn-dialog .cn-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cn-dialog .cn-bottom-actions {
+  justify-content: space-between;
+}
+
+#character-network-dialog .cn-bottom-actions > :only-child {
+  margin-inline-start: auto;
+}
+
+.cn-dialog :is(.cn-button, .cn-control, .cn-check > input) {
+  appearance: none;
+  box-sizing: border-box;
+  margin: 0;
+  font: inherit;
+}
+
+.cn-dialog .cn-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 42px;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cn-muted);
+  font-size: .875em;
+  font-weight: 600;
+  text-align: center;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+#character-network-dialog .cn-button[hidden],
+#character-network-dialog .cn-field[hidden],
+#character-network-dialog .cn-note:empty {
+  display: none;
+}
+
+#character-network-dialog .cn-button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+#character-network-dialog .cn-close {
+  flex: none;
+  width: 40px;
+  min-height: 40px;
+  padding: 0;
+  margin-inline-end: -6px;
+  color: var(--cn-muted);
+}
+
+#character-network-dialog :is(.cn-close, .cn-clear)::before,
+#character-network-dialog :is(.cn-close, .cn-clear)::after {
+  position: absolute;
+  width: 14px;
+  height: 1.5px;
+  border-radius: 1px;
+  background: currentColor;
+  transform: rotate(45deg);
+  content: "";
+}
+
+#character-network-dialog :is(.cn-close, .cn-clear)::after {
+  transform: rotate(-45deg);
+}
+
+.cn-dialog .cn-primary {
+  min-height: 42px;
+  padding-inline: 16px;
+  border-radius: 10px;
+  background: var(--cn-accent);
+  color: var(--cn-accent-ink);
+}
+
+.cn-dialog .cn-primary:active {
+  opacity: .85;
+}
+
+#character-network-dialog .cn-add::before {
+  width: 12px;
+  height: 12px;
+  background: linear-gradient(currentColor, currentColor) center / 2px 12px no-repeat,
+    linear-gradient(currentColor, currentColor) center / 12px 2px no-repeat;
+  content: "";
+}
+
+#character-network-dialog .cn-quiet {
+  padding-inline: 5px;
+}
+
+#character-network-dialog .cn-button.cn-danger {
+  color: var(--cn-danger);
+}
+
+#character-network-dialog .cn-quick-relations {
+  gap: 3px 5px;
+}
+
+#character-network-dialog .cn-chip {
+  min-height: 34px;
+  padding: 4px 8px;
+  color: var(--cn-muted);
+  font-size: .8125em;
+  font-weight: 500;
+}
+
+#character-network-dialog .cn-chip[aria-pressed="true"] {
+  background: var(--cn-selected);
+  color: var(--cn-accent);
+  font-weight: 650;
+}
+
+#character-network-dialog :is(.cn-card, .cn-chooser) {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 55px;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 7px 6px 7px 2px;
+  border-radius: 0;
+  color: var(--cn-text);
+  text-align: start;
+}
+
+#character-network-dialog .cn-people-list > :not(:first-child),
+#character-network-dialog .cn-picker > :not(:first-child) {
+  border-top: 1px solid var(--cn-line);
+}
+
+#character-network-dialog .cn-person {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+#character-network-dialog .cn-avatar {
+  position: relative;
+  display: grid;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  overflow: hidden;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--cn-selected);
+  color: var(--cn-accent);
+  font-weight: 650;
+}
+
+#character-network-dialog .cn-compact .cn-avatar {
+  width: 27px;
+  height: 27px;
+}
+
+#character-network-dialog .cn-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+#character-network-dialog :is(.cn-person-copy, .cn-book-copy) :is(strong, small) {
+  overflow-wrap: anywhere;
+}
+
+#character-network-dialog :is(.cn-person-copy, .cn-book-copy, .cn-source) small {
+  color: var(--cn-muted);
+  font-size: .875em;
+  font-weight: 400;
+}
+
+#character-network-dialog .cn-book-copy small:empty {
+  display: none;
+}
+
+#character-network-dialog .cn-relation-chip {
+  flex: 0 1 auto;
+  max-width: 34%;
+  overflow: hidden;
+  color: var(--cn-accent);
+  font-size: .875em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#character-network-dialog .cn-direction {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  font-size: .875em;
+}
+
+#character-network-dialog .cn-direction > .cn-person:first-child {
+  max-width: min(34vw, 133px);
+}
+
+#character-network-dialog .cn-direction-arrow {
+  color: var(--cn-muted);
+}
+
+#character-network-dialog .cn-empty {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  padding: 18px 0 20px;
+  text-align: center;
+}
+
+#character-network-dialog :is(.cn-field, .cn-source) {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+#character-network-dialog .cn-background-fields {
+  gap: 12px;
+}
+
+#character-network-dialog .cn-field-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#character-network-dialog .cn-field-label {
+  min-width: 0;
+  font-size: .875em;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+#character-network-dialog .cn-expand {
+  flex: none;
+  min-height: 36px;
+  padding: 3px 6px;
+  font-size: .75em;
+  font-weight: 500;
+}
+
+#character-network-dialog .cn-expand::before {
+  width: 12px;
+  height: 12px;
+  background: linear-gradient(currentColor, currentColor) top left / 5px 1.5px,
+    linear-gradient(currentColor, currentColor) top left / 1.5px 5px,
+    linear-gradient(currentColor, currentColor) bottom right / 5px 1.5px,
+    linear-gradient(currentColor, currentColor) bottom right / 1.5px 5px;
+  background-repeat: no-repeat;
+  content: "";
+}
+
+#character-network-dialog .cn-field-hint {
+  margin-inline-start: .35em;
+  color: var(--cn-muted);
+  font-size: .8125em;
+  font-weight: 400;
+}
+
+.cn-dialog .cn-control {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 43px;
+  padding: 8px 10px;
+  border: 1px solid var(--cn-outline);
+  border-radius: 9px;
+  background: var(--cn-surface);
+  color: var(--cn-text);
+  font-size: max(16px, 1em);
+}
+
+.cn-dialog .cn-control::placeholder {
+  color: var(--cn-muted);
+  opacity: 1;
+}
+
+#character-network-dialog .cn-field .cn-control,
+#character-network-editor .cn-control {
+  padding: 10px 12px;
+  border-radius: 12px;
+  line-height: 1.55;
+}
+
+#character-network-dialog .cn-field textarea {
+  resize: none;
+}
+
+.cn-dialog .cn-control:focus {
+  border-color: var(--cn-accent);
+  outline: 0;
+  box-shadow: 0 0 0 2px var(--cn-selected);
+}
+
+#character-network-editor {
+  width: min(520px, calc(100% - 28px));
+}
+
+#character-network-editor .cn-header {
+  padding-top: 19px;
+}
+
+#character-network-editor .cn-body {
+  grid-template-rows: minmax(44px, auto) auto;
+  gap: 8px;
+}
+
+#character-network-editor .cn-control {
+  min-height: 44px;
+  resize: none;
+}
+
+#character-network-editor .cn-editor-count {
+  justify-self: end;
+  color: var(--cn-muted);
+  font-size: .75em;
+  font-variant-numeric: tabular-nums;
+}
+
+#character-network-dialog :is(.cn-search, .cn-select) {
+  position: relative;
+}
+
+#character-network-dialog .cn-search::before,
+#character-network-dialog .cn-search::after {
+  position: absolute;
+  z-index: 1;
+  background: var(--cn-muted);
+  pointer-events: none;
+  content: "";
+}
+
+#character-network-dialog .cn-search::before {
+  top: calc(50% - 7px);
+  left: 12px;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--cn-muted);
+  border-radius: 50%;
+  background: transparent;
+}
+
+#character-network-dialog .cn-search::after {
+  top: calc(50% + 3px);
+  left: 21px;
+  width: 6px;
+  height: 1.5px;
+  transform: rotate(45deg);
+}
+
+#character-network-dialog input[type="search"] {
+  padding-inline: 34px;
+}
+
+#character-network-dialog input[type="search"]::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+#character-network-dialog .cn-clear {
+  position: absolute;
+  inset: 0 3px 0 auto;
+  width: 32px;
+  min-height: 0;
+  padding: 0;
+  color: var(--cn-muted);
+}
+
+#character-network-dialog select.cn-control {
+  padding-inline-end: 32px;
+  cursor: pointer;
+}
+
+#character-network-dialog .cn-select::after {
+  position: absolute;
+  inset: calc(50% - 6px) 13px auto auto;
+  width: 7px;
+  height: 7px;
+  border: solid var(--cn-muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+  content: "";
+}
+
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  #character-network-dialog select.cn-control,
+  #character-network-dialog select.cn-control::picker(select) {
+    appearance: base-select;
+  }
+
+  #character-network-dialog select.cn-control::picker-icon {
+    display: none;
+  }
+
+  #character-network-dialog select.cn-control::picker(select) {
+    margin-block: 4px;
+    padding: 4px;
+    border: 1px solid var(--cn-outline);
+    border-radius: 9px;
+    background: var(--cn-surface);
+    color: var(--cn-text);
+    box-shadow: 0 9px 26px rgb(0 0 0 / 14%);
+  }
+
+  #character-network-dialog option {
+    min-height: 39px;
+    padding: 6px 9px;
+    border-radius: 6px;
+  }
+
+  #character-network-dialog option:is(:checked, :hover, :focus-visible) {
+    background: var(--cn-selected);
+    color: var(--cn-accent);
+  }
+}
+
+#character-network-dialog .cn-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  font-size: .875em;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+#character-network-dialog .cn-check > input {
+  position: relative;
+  order: 1;
+  flex: none;
+  width: 19px;
+  height: 19px;
+  border: 1.5px solid var(--cn-outline);
+  border-radius: 5px;
+  background: var(--cn-surface);
+  color: var(--cn-accent-ink);
+  cursor: inherit;
+}
+
+#character-network-dialog .cn-check > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#character-network-dialog .cn-check > input:checked {
+  border-color: var(--cn-accent);
+  background: var(--cn-accent);
+}
+
+#character-network-dialog .cn-check > input:checked::after {
+  position: absolute;
+  top: 2px;
+  left: 5px;
+  width: 4px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  content: "";
+}
+
+#character-network-dialog .cn-check:has(input:disabled) {
+  color: var(--cn-muted);
+  cursor: default;
+}
+
+#character-network-dialog .cn-check > input:disabled {
+  opacity: .5;
+}
+
+#character-network-dialog .cn-switch > input {
+  width: 37px;
+  height: 21px;
+  border-radius: 16px;
+  background: var(--cn-pressed);
+}
+
+#character-network-dialog .cn-switch > input::after,
+#character-network-dialog .cn-switch > input:checked::after {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--cn-surface);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
+  content: "";
+}
+
+#character-network-dialog .cn-switch > input:checked::after {
+  transform: translateX(16px);
+  background: var(--cn-accent-ink);
+}
+
+#character-network-dialog :is(.cn-books, .cn-persona-sharing, .cn-preview-section, .cn-advanced) {
+  padding-top: 9px;
+  border-top: 1px solid var(--cn-line);
+}
+
+#character-network-dialog .cn-persona-paragraphs .cn-check {
+  padding-block: 8px;
+}
+
+#character-network-dialog .cn-persona-paragraphs .cn-check + .cn-check {
+  border-top: 1px solid var(--cn-line);
+}
+
+#character-network-dialog .cn-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+
+#character-network-dialog .cn-section-header .cn-toolbar {
+  gap: 4px;
+}
+
+#character-network-dialog .cn-section-header .cn-button {
+  min-height: 36px;
+  font-size: .8125em;
+}
+
+#character-network-dialog .cn-book {
+  padding: 3px 0;
+  border-bottom: 1px solid var(--cn-line);
+}
+
+#character-network-dialog .cn-book-choice {
+  min-height: 42px;
+}
+
+#character-network-dialog .cn-details {
+  min-width: 0;
+}
+
+#character-network-dialog .cn-details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  border-radius: 5px;
+  font-size: .875em;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+
+#character-network-dialog .cn-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+#character-network-dialog .cn-details > summary::after {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-inline-end: 3px;
+  border: solid var(--cn-muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg) translateY(-2px);
+  content: "";
+}
+
+#character-network-dialog .cn-details[open] > summary::after {
+  transform: rotate(225deg) translateY(-2px);
+}
+
+#character-network-dialog .cn-details[open] > :not(summary) {
+  margin-block: 4px 10px;
+}
+
+#character-network-dialog .cn-book-entries > summary {
+  min-height: 32px;
+  color: var(--cn-muted);
+  font-size: .8125em;
+  font-weight: 500;
+}
+
+#character-network-dialog .cn-library > summary {
+  min-height: 37px;
+  color: var(--cn-accent);
+}
+
+#character-network-dialog .cn-picker {
+  max-height: min(220px, 35dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+#character-network-dialog :is(.cn-note, .cn-muted) {
+  color: var(--cn-muted);
+  font-size: .8125em;
+  overflow-wrap: anywhere;
+}
+
+#character-network-dialog .cn-source {
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--cn-line);
+  font-size: .875em;
+  overflow-wrap: anywhere;
+}
+
+#character-network-dialog .cn-preview {
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--cn-line);
+  font: inherit;
+  font-size: .875em;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cn-entry:focus-visible,
+.cn-dialog :is(.cn-button, .cn-check > input, summary):focus-visible {
+  outline: 2px solid var(--cn-accent);
+  outline-offset: 2px;
+}
+
+#character-network-dialog .cn-card:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .cn-dialog .cn-button:not(.cn-primary):hover:not(:disabled),
+  #character-network-dialog .cn-chooser:hover {
+    background: var(--cn-pressed);
+  }
+}
+
+@media (max-width: 360px) {
+  #character-network-dialog .cn-quick-relations {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, .78fr)) repeat(2, minmax(0, 1.22fr));
+    gap: 2px;
+  }
+
+  #character-network-dialog .cn-chip {
+    width: 100%;
+    padding-inline: 3px;
+  }
+
+  #character-network-dialog .cn-section-header .cn-quiet {
+    padding-inline: 3px;
+  }
+}

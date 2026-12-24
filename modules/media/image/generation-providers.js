@@ -1,42 +1,199 @@
   // ========== Google Imagen 生图功能 ==========
+  const googleImagenDefaultSettings = {
+    model: 'imagen-4.0-generate-001',
+    endpoint: 'https://generativelanguage.googleapis.com',
+    aspectRatio: '1:1',
+    numberOfImages: 1,
+    positivePrompt: '',
+    negativePrompt: ''
+  };
+  const googleImagenBuiltinModels = [
+    { id: googleImagenDefaultSettings.model, label: 'Imagen 4 Standard' },
+    { id: 'imagen-4.0-ultra-generate-001', label: 'Imagen 4 Ultra' },
+    { id: 'imagen-4.0-fast-generate-001', label: 'Imagen 4 Fast' }
+  ];
+  const googleImagenPresetPrefix = 'google-imagen-preset:';
+
   function getGoogleImagenSettings() {
-    const defaultSettings = {
-      model: 'imagen-4.0-generate-001',
-      endpoint: 'https://generativelanguage.googleapis.com',
-      aspectRatio: '1:1',
-      numberOfImages: 1,
-      positivePrompt: '',
-      negativePrompt: ''
-    };
-    const saved = localStorage.getItem('google-imagen-settings');
-    if (saved) {
-      try { return { ...defaultSettings, ...JSON.parse(saved) }; }
-      catch (e) { return defaultSettings; }
+    let saved;
+    try {
+      saved = JSON.parse(localStorage.getItem('google-imagen-settings'));
+    } catch {
+      saved = null;
     }
-    return defaultSettings;
+    return {
+      ...googleImagenDefaultSettings,
+      ...saved,
+      model: localStorage.getItem('google-imagen-model')?.trim()
+        || (typeof saved?.model === 'string' && saved.model.trim()) || googleImagenDefaultSettings.model
+    };
+  }
+
+  function normalizeGoogleImagenEndpoint(value) {
+    return (typeof value === 'string' && value.trim().replace(/\/+$/, '')) || googleImagenDefaultSettings.endpoint;
+  }
+
+  function getGoogleImagenEndpointOrigin(endpoint) {
+    try {
+      const url = new URL(normalizeGoogleImagenEndpoint(endpoint));
+      return url.protocol === 'https:' || url.protocol === 'http:' ? url.origin : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function readGoogleImagenForm() {
+    return {
+      model: document.getElementById('google-imagen-model').value || getGoogleImagenSettings().model,
+      endpoint: normalizeGoogleImagenEndpoint(document.getElementById('google-imagen-endpoint').value),
+      aspectRatio: document.getElementById('google-imagen-aspect-ratio').value || googleImagenDefaultSettings.aspectRatio,
+      positivePrompt: document.getElementById('google-imagen-positive').value.trim(),
+      negativePrompt: document.getElementById('google-imagen-negative').value.trim()
+    };
+  }
+
+  function selectGoogleImagenModel(model, models) {
+    const select = document.getElementById('google-imagen-model');
+    if (models) select.replaceChildren(...models.map(({ id, label }) => new Option(label || id, id)));
+    if (!Array.from(select.options).some(option => option.value === model)) select.add(new Option(model, model));
+    select.value = model;
+  }
+
+  function fillGoogleImagenForm(settings) {
+    const endpointInput = document.getElementById('google-imagen-endpoint');
+    const endpoint = normalizeGoogleImagenEndpoint(settings.endpoint);
+    const endpointChanged = normalizeGoogleImagenEndpoint(endpointInput.value) !== endpoint;
+    const modelSelect = document.getElementById('google-imagen-model');
+    selectGoogleImagenModel(settings.model, endpointChanged || !modelSelect.length ? googleImagenBuiltinModels : null);
+    endpointInput.value = endpoint;
+    document.getElementById('google-imagen-aspect-ratio').value = settings.aspectRatio || googleImagenDefaultSettings.aspectRatio;
+    document.getElementById('google-imagen-positive').value = settings.positivePrompt || '';
+    document.getElementById('google-imagen-negative').value = settings.negativePrompt || '';
+  }
+
+  function loadGoogleImagenSettings() {
+    const enabled = localStorage.getItem('google-imagen-enabled') === 'true';
+    document.getElementById('google-imagen-switch').checked = enabled;
+    document.getElementById('google-imagen-details').style.display = enabled ? 'block' : 'none';
+    document.getElementById('google-imagen-api-key').value = localStorage.getItem('google-imagen-api-key') || '';
+    fillGoogleImagenForm(getGoogleImagenSettings());
+    renderGoogleImagenPresets();
+
+    document.getElementById('google-imagen-preset-select').onchange = applyGoogleImagenPreset;
+    document.getElementById('google-imagen-save-config-btn').onclick = saveGoogleImagenPreset;
+    document.getElementById('google-imagen-delete-preset-btn').onclick = deleteGoogleImagenPreset;
   }
 
   function saveGoogleImagenSettings() {
+    const settings = readGoogleImagenForm();
     const enabled = document.getElementById('google-imagen-switch').checked;
-    const model = document.getElementById('google-imagen-model').value;
     const apiKey = document.getElementById('google-imagen-api-key').value.trim();
-    const endpoint = document.getElementById('google-imagen-endpoint').value.trim();
-    const aspectRatio = document.getElementById('google-imagen-aspect-ratio').value;
-    
-    const posInput = document.getElementById('google-imagen-positive');
-    const negInput = document.getElementById('google-imagen-negative');
-    const positivePrompt = posInput ? posInput.value.trim() : '';
-    const negativePrompt = negInput ? negInput.value.trim() : '';
 
     localStorage.setItem('google-imagen-enabled', enabled);
-    localStorage.setItem('google-imagen-model', model);
+    localStorage.setItem('google-imagen-model', settings.model);
     localStorage.setItem('google-imagen-api-key', apiKey);
-
-    const settings = { model, endpoint: endpoint || 'https://generativelanguage.googleapis.com', aspectRatio, positivePrompt, negativePrompt };
     localStorage.setItem('google-imagen-settings', JSON.stringify(settings));
+    selectGoogleImagenModel(settings.model);
   }
 
-  async function generateGoogleImagenFromPrompt(aiPrompt) {
+  function readGoogleImagenPreset(name) {
+    try {
+      const preset = JSON.parse(localStorage.getItem(googleImagenPresetPrefix + name));
+      return typeof preset?.model === 'string' && preset.model.trim() ? preset : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function renderGoogleImagenPresets(selected) {
+    const select = document.getElementById('google-imagen-preset-select');
+    const current = readGoogleImagenForm();
+    const names = Object.keys(localStorage)
+      .filter(key => key.startsWith(googleImagenPresetPrefix))
+      .map(key => key.slice(googleImagenPresetPrefix.length))
+      .sort((a, b) => a.localeCompare(b, 'zh-CN'));
+    select.replaceChildren(new Option('选择 API 预设', ''));
+    for (const name of names) {
+      const preset = readGoogleImagenPreset(name);
+      if (!preset) continue;
+      select.add(new Option(name, name));
+      if (selected === undefined && Object.keys(current).every(key => preset[key] === current[key])) selected = name;
+    }
+    select.value = selected || '';
+    document.getElementById('google-imagen-delete-preset-btn').disabled = !select.value;
+  }
+
+  function applyGoogleImagenPreset(event) {
+    const name = event.target.value;
+    const preset = readGoogleImagenPreset(name);
+    document.getElementById('google-imagen-delete-preset-btn').disabled = !preset;
+    if (!preset) return;
+
+    const endpoint = document.getElementById('google-imagen-endpoint').value;
+    const origin = getGoogleImagenEndpointOrigin(preset.endpoint);
+    const keyInput = document.getElementById('google-imagen-api-key');
+    if (!origin || getGoogleImagenEndpointOrigin(endpoint) !== origin) {
+      const savedOrigin = getGoogleImagenEndpointOrigin(getGoogleImagenSettings().endpoint);
+      keyInput.value = origin && origin === savedOrigin ? localStorage.getItem('google-imagen-api-key') || '' : '';
+    }
+    fillGoogleImagenForm(preset);
+    showToast(keyInput.value.trim() ? '已填入 API 预设，请点右上角「保存」' : '已填入 API 预设，请填写对应的 API Key 后保存');
+  }
+
+  async function openGoogleImagenPresetDialog(open) {
+    const overlay = document.getElementById('custom-modal-overlay');
+    overlay.classList.add('google-imagen-preset-dialog');
+    try {
+      return await open();
+    } finally {
+      overlay.classList.remove('google-imagen-preset-dialog');
+    }
+  }
+
+  async function saveGoogleImagenPreset() {
+    const settings = readGoogleImagenForm();
+    const label = '<label class="google-imagen-preset-name" for="custom-prompt-input">API 预设名称</label>';
+    const name = (await openGoogleImagenPresetDialog(() => showCustomPrompt('保存为 API 预设', '', '', 'text', label)))?.trim();
+    if (!name) return;
+
+    const key = googleImagenPresetPrefix + name;
+    const previous = localStorage.getItem(key);
+    if (previous !== null) {
+      const confirmed = await openGoogleImagenPresetDialog(() => showCustomConfirm('覆盖 API 预设', '要用当前生图设置覆盖同名 API 预设吗？'));
+      if (!confirmed) return;
+    }
+    if (localStorage.getItem(key) !== previous) {
+      showToast('预设已在其他页面更改，请重试');
+      return;
+    }
+    try {
+      localStorage.setItem(key, JSON.stringify(settings));
+      renderGoogleImagenPresets(name);
+      showToast('API 预设已保存', 'success');
+    } catch (error) {
+      console.error('保存 Google 生图预设失败:', error);
+      showToast('API 预设保存失败', 'error');
+    }
+  }
+
+  async function deleteGoogleImagenPreset() {
+    const name = document.getElementById('google-imagen-preset-select').value;
+    if (!name) return;
+    const key = googleImagenPresetPrefix + name;
+    const previous = localStorage.getItem(key);
+    const confirmed = await openGoogleImagenPresetDialog(() => showCustomConfirm('删除 API 预设', '要删除选中的 API 预设吗？', { confirmButtonClass: 'btn-danger' }));
+    if (!confirmed) return;
+    if (localStorage.getItem(key) !== previous) {
+      showToast('预设已在其他页面更改，请重试');
+      renderGoogleImagenPresets();
+      return;
+    }
+    localStorage.removeItem(key);
+    renderGoogleImagenPresets('');
+    showToast('API 预设已删除', 'success');
+  }
+
+  async function generateGoogleImagenFromPrompt(aiPrompt, apiTrace) {
     console.log(`🎨 [Google Imagen] 开始生成... Prompt: "${aiPrompt}"`);
 
     const apiKey = localStorage.getItem('google-imagen-api-key');
@@ -45,9 +202,9 @@
     }
 
     const settings = getGoogleImagenSettings();
-    const model = localStorage.getItem('google-imagen-model') || settings.model;
-    const baseEndpoint = (settings.endpoint || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
-    const isGemini = baseEndpoint.includes('generativelanguage.googleapis.com');
+    const model = settings.model;
+    const baseEndpoint = normalizeGoogleImagenEndpoint(settings.endpoint);
+    const isGemini = getGoogleImagenEndpointOrigin(baseEndpoint) === googleImagenDefaultSettings.endpoint;
 
     let finalPrompt = aiPrompt;
     if (settings.positivePrompt) {
@@ -96,6 +253,7 @@
     let response;
     try {
       response = await fetch(apiUrl, {
+        apiTrace: apiTrace || globalThis.ApiCallInspector?.step(null, '生成图片', { path: '生图 → Google Imagen' }),
         method: 'POST',
         headers: headers,
         body: JSON.stringify(requestBody),
@@ -163,9 +321,6 @@
       alert('请先填写 Google Imagen API Key！');
       return;
     }
-    // 先保存当前设置
-    saveGoogleImagenSettings();
-
     const testBtn = document.getElementById('google-imagen-test-btn');
     const resultDiv = document.getElementById('google-imagen-test-result');
     const resultImg = document.getElementById('google-imagen-result-image');
@@ -180,7 +335,9 @@
     testBtn.textContent = '⏳ 生成中... (0s)';
 
     try {
-      const result = await generateGoogleImagenFromPrompt('A beautiful sunset over the ocean, vibrant colors, high quality');
+      saveGoogleImagenSettings();
+      const result = await generateGoogleImagenFromPrompt('A beautiful sunset over the ocean, vibrant colors, high quality',
+        globalThis.ApiCallInspector?.step(null, '测试生图', { path: '生图设置 → Google Imagen' }));
       resultImg.src = result.imageUrl;
       resultDiv.style.display = 'block';
       console.log('测试图片:', result.imageUrl.substring(0, 100) + '...');
@@ -195,10 +352,13 @@
   }
 
   async function fetchGoogleImagenModels() {
-    const apiKey = document.getElementById('google-imagen-api-key').value.trim();
-    const endpoint = document.getElementById('google-imagen-endpoint').value.trim() || 'https://generativelanguage.googleapis.com';
+    const keyInput = document.getElementById('google-imagen-api-key');
+    const endpointInput = document.getElementById('google-imagen-endpoint');
+    const apiKey = keyInput.value.trim();
+    const endpoint = normalizeGoogleImagenEndpoint(endpointInput.value);
+    const isCurrentConnection = () => keyInput.value.trim() === apiKey && normalizeGoogleImagenEndpoint(endpointInput.value) === endpoint;
 
-    if (!apiKey || !endpoint) {
+    if (!apiKey) {
       alert('请先填写 API 地址和密钥！');
       return;
     }
@@ -208,13 +368,11 @@
     fetchBtn.textContent = '⏳ 拉取中...';
 
     try {
-      // 跟主API拉取逻辑完全一致
-      const isGemini = endpoint.replace(/\/+$/, '') === GEMINI_API_URL || 
-                        endpoint.includes('generativelanguage.googleapis.com');
+      const isGemini = getGoogleImagenEndpointOrigin(endpoint) === googleImagenDefaultSettings.endpoint;
 
       const fetchUrl = isGemini 
         ? GEMINI_API_URL
-        : `${endpoint.replace(/\/+$/, '')}/v1/models`;
+        : `${endpoint}/v1/models`;
 
       const fetchOptions = isGemini ? {
         method: 'GET',
@@ -237,7 +395,9 @@
 
       console.log('🔄 [Google Imagen] 拉取模型列表:', fetchUrl);
 
-      const response = await fetch(fetchUrl, fetchOptions);
+      const response = await fetch(fetchUrl, { ...fetchOptions,
+        apiTrace: globalThis.ApiCallInspector?.step(null, '读取可用生图模型', { path: '生图设置 → Google Imagen' })
+      });
 
       if (!response.ok) {
         const errorText = await response.text();
@@ -247,37 +407,31 @@
       const data = await response.json();
       console.log('📦 模型列表响应:', data);
 
-      // 跟主API一样的解析方式
-      let models = isGemini 
+      const models = isGemini
         ? (data.models || [])
             .filter(model => {
               const id = model.name?.split('/')[1] || model.name || '';
               return id.startsWith('imagen-') && (!Array.isArray(model.supportedGenerationMethods) || model.supportedGenerationMethods.includes('predict'));
             })
             .map(model => ({ id: model.name.split('/')[1] || model.name }))
-        : (data.data || []);
+        : (Array.isArray(data.data) ? data.data : []);
+      const modelIds = [...new Set(models.map(model => model?.id).filter(id => typeof id === 'string' && id.trim()))];
 
-      if (!models || models.length === 0) {
+      if (!modelIds.length) {
         throw new Error('返回的模型列表为空');
       }
+      if (!isCurrentConnection()) return;
 
-      const select = document.getElementById('google-imagen-model');
-      const currentValue = select.value;
-      select.innerHTML = '';
-
-      models.forEach(model => {
-        const option = document.createElement('option');
-        option.value = model.id;
-        option.textContent = model.id;
-        if (model.id === currentValue) option.selected = true;
-        select.appendChild(option);
-      });
-
-      alert(`✅ 模型列表已更新，共 ${models.length} 个模型。`);
+      const currentModel = readGoogleImagenForm().model;
+      selectGoogleImagenModel(currentModel, modelIds.map(id => ({ id })));
+      const keptModel = modelIds.includes(currentModel) ? '' : '已保留当前模型。';
+      alert(`✅ 模型列表已更新，共 ${modelIds.length} 个模型。${keptModel}`);
 
     } catch (error) {
-      alert('❌ 拉取模型失败: ' + error.message);
-      console.error('拉取模型错误:', error);
+      if (isCurrentConnection()) {
+        alert('❌ 拉取模型失败: ' + error.message);
+        console.error('拉取模型错误:', error);
+      }
     } finally {
       fetchBtn.disabled = false;
       fetchBtn.textContent = '🔄 拉取';
@@ -340,12 +494,23 @@
       : `${normalized}/v1/images/generations`;
   }
 
+  function getOpenAIImageEditsUrl(endpoint) {
+    const url = new URL(String(endpoint || 'https://api.openai.com').trim());
+    url.pathname = url.pathname.replace(/\/+$/, '');
+    if (!/\/images\/edits$/i.test(url.pathname)) {
+      url.pathname = new URL(getOpenAIImageGenerationsUrl(url.origin + url.pathname)).pathname
+        .replace(/\/generations$/i, '/edits');
+    }
+    url.hash = '';
+    return url.href;
+  }
+
   function getOpenAIImageMimeType(outputFormat) {
     if (outputFormat === 'jpg') return 'image/jpeg';
     return `image/${outputFormat || 'png'}`;
   }
 
-  async function generateOpenAIImageFromPrompt(aiPrompt) {
+  async function generateOpenAIImageFromPrompt(aiPrompt, references = [], apiTrace) {
     const prompt = String(aiPrompt || '').trim() || 'A beautiful scene';
     const apiKey = localStorage.getItem('openai-image-api-key');
     if (!apiKey) {
@@ -374,17 +539,30 @@
       requestBody.output_compression = Math.min(100, Math.max(0, Number.isFinite(compressionValue) ? compressionValue : 100));
     }
 
+    const headers = { 'Authorization': `Bearer ${getRandomValue(apiKey)}` };
+    let url;
+    let body;
+    if (references.length) {
+      url = getOpenAIImageEditsUrl(settings.endpoint);
+      body = new FormData();
+      if (/^gpt-image-1\.5(?:$|-)/i.test(model)) requestBody.input_fidelity = 'high';
+      for (const [field, value] of Object.entries(requestBody)) body.append(field, String(value));
+      for (const {role, image} of references) body.append('image[]', image, `${role}.jpg`);
+    } else {
+      url = getOpenAIImageGenerationsUrl(settings.endpoint);
+      headers['Content-Type'] = 'application/json';
+      body = JSON.stringify(requestBody);
+    }
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 180000);
     let response;
     try {
-      response = await fetch(getOpenAIImageGenerationsUrl(settings.endpoint), {
+      response = await fetch(url, {
+        apiTrace: apiTrace || globalThis.ApiCallInspector?.step(null, '生成图片', { path: '生图 → OpenAI 兼容接口' }),
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${getRandomValue(apiKey)}`
-        },
-        body: JSON.stringify(requestBody),
+        headers,
+        body,
+        ...(references.length ? { redirect: 'error' } : {}),
         signal: controller.signal
       });
     } catch (error) {
@@ -480,10 +658,11 @@
       default_positive: 'masterpiece, best quality, 1girl, beautiful, detailed face, detailed eyes, long hair, anime style',
       default_negative: 'lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, username, blurry',
       cors_proxy: 'https://corsproxy.io/?',
-      custom_proxy_url: ''
+      custom_proxy_url: '',
+      endpoint: window.NovelAIConnection.OFFICIAL, protocol: 'auto', address_mode: 'auto', models_url: '', model_family: 'auto', proxy_scope: 'official'
     };
 
-    const saved = localStorage.getItem('novelai-settings');
+    const saved = localStorage.getItem('novelai-settings') || (typeof state !== 'undefined' && state.apiConfig?.novelaiSettings ? JSON.stringify(state.apiConfig.novelaiSettings) : null);
     if (saved) {
       try {
         return {
@@ -497,7 +676,7 @@
     return defaultSettings;
   }
 
-  async function generateNaiImageFromPrompt(aiPrompt, chatId) {
+  async function generateNaiImageFromPrompt(aiPrompt, chatId, characterReference, apiTrace) {
       console.log(`🎨 [NAI核心生成] 开始... Prompt: "${aiPrompt}", ChatID: ${chatId}`);
 
       const apiKey = localStorage.getItem('novelai-api-key');
@@ -513,7 +692,9 @@
         if (preset && preset.settings) {
           console.log(`🎨 [NAI] 检测到角色绑定了预设 "${preset.name}"，正在应用预设参数...`);
           boundPresetSettings = preset.settings;
-          settings = { ...settings, ...boundPresetSettings };
+          // 画风预设只能改变生成参数，不能覆盖当前站点地址或代理。
+          const style = Object.fromEntries(Object.entries(boundPresetSettings).filter(([key]) => Object.hasOwn(settings, key) && !window.NovelAIConnection.connectionFields.includes(key)));
+          settings = { ...settings, ...style };
         } else {
           console.warn(`[NAI] 角色绑定了预设ID ${presetId}，但数据库中未找到，将使用全局设置。`);
         }
@@ -547,221 +728,9 @@
         throw new Error('NovelAI API Key未配置。请在NovelAI设置中填写API Key。');
       }
 
-      const [width, height] = settings.resolution.split('x').map(Number);
-
-
-      let requestBody;
-      if (model.includes('nai-diffusion-4')) {
-        requestBody = {
-          input: finalPositivePrompt,
-          model: model,
-          action: 'generate',
-          parameters: {
-            params_version: 3,
-            width: width,
-            height: height,
-            scale: settings.cfg_scale,
-            sampler: settings.sampler,
-            steps: settings.steps,
-            seed: settings.seed === -1 ? Math.floor(Math.random() * 9999999999) : settings.seed,
-            n_samples: 1,
-            ucPreset: settings.uc_preset,
-            qualityToggle: settings.quality_toggle,
-            add_original_image: true,
-            noise_schedule: 'karras',
-            v4_prompt: {
-              caption: {
-                base_caption: finalPositivePrompt,
-                char_captions: []
-              },
-              use_coords: false,
-              use_order: true
-            },
-            v4_negative_prompt: {
-              caption: {
-                base_caption: finalNegativePrompt,
-                char_captions: []
-              },
-              legacy_uc: false
-            },
-            negative_prompt: finalNegativePrompt,
-            autoSmea: false,
-            dynamic_thresholding: false,
-            controlnet_strength: 1,
-            legacy: false,
-            cfg_rescale: 0,
-            legacy_v3_extend: false,
-            skip_cfg_above_sigma: null,
-            use_coords: false,
-            legacy_uc: false,
-            normalize_reference_strength_multiple: true,
-            inpaintImg2ImgStrength: 1,
-            characterPrompts: [],
-            deliberate_euler_ancestral_bug: false,
-            prefer_brownian: true
-          }
-        };
-      } else {
-
-        requestBody = {
-          input: finalPositivePrompt,
-          model: model,
-          action: 'generate',
-          parameters: {
-            width: width,
-            height: height,
-            scale: settings.cfg_scale,
-            sampler: settings.sampler,
-            steps: settings.steps,
-            seed: settings.seed === -1 ? Math.floor(Math.random() * 9999999999) : settings.seed,
-            n_samples: 1,
-            ucPreset: settings.uc_preset,
-            qualityToggle: settings.quality_toggle,
-            sm: settings.smea,
-            sm_dyn: settings.smea_dyn,
-            negative_prompt: finalNegativePrompt,
-            dynamic_thresholding: false,
-            controlnet_strength: 1,
-            legacy: false,
-            add_original_image: false,
-            cfg_rescale: 0,
-            noise_schedule: 'native'
-          }
-        };
-      }
-
-      console.log('🚀 发送NAI请求:', requestBody);
-
-
-      let apiUrl;
-      if (model.includes('nai-diffusion-4')) {
-        apiUrl = 'https://image.novelai.net/ai/generate-image-stream';
-      } else {
-        apiUrl = 'https://image.novelai.net/ai/generate-image';
-      }
-
-      let corsProxy = settings.cors_proxy;
-      if (corsProxy === 'custom') {
-        corsProxy = settings.custom_proxy_url || '';
-      }
-      if (corsProxy && corsProxy !== '') {
-        apiUrl = corsProxy + apiUrl;
-      }
-
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 180000);
-      let response;
-      try {
-        response = await fetch(apiUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer ' + apiKey
-          },
-          body: JSON.stringify(requestBody),
-          signal: controller.signal
-        });
-      } catch (error) {
-        if (error.name === 'AbortError') {
-          throw new Error('NovelAI 请求超时（超过3分钟），请检查网络或稍后重试。');
-        }
-        throw error;
-      } finally {
-        clearTimeout(timeoutId);
-      }
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`API请求失败 (${response.status}): ${errorText}`);
-      }
-
-      const contentType = response.headers.get('content-type');
-      let zipBlob;
-      let imageDataUrl;
-
-
-      if (contentType && contentType.includes('text/event-stream')) {
-
-        const text = await response.text();
-        const lines = text.trim().split('\n');
-        let base64Data = null;
-
-        for (let i = lines.length - 1; i >= 0; i--) {
-          const line = lines[i].trim();
-          if (line.startsWith('data: ') && line !== 'data: [DONE]') {
-            const dataContent = line.substring(6);
-            try {
-              const jsonData = JSON.parse(dataContent);
-              if (jsonData.event_type === 'final' && jsonData.image) {
-                base64Data = jsonData.image;
-                break;
-              }
-              if (jsonData.data) {
-                base64Data = jsonData.data;
-                break;
-              }
-              if (jsonData.image) {
-                base64Data = jsonData.image;
-                break;
-              }
-            } catch (e) {
-              base64Data = dataContent;
-              break;
-            }
-          }
-        }
-        if (!base64Data) throw new Error('无法从 SSE 响应中提取图片数据');
-
-        const isPNG = base64Data.startsWith('iVBORw0KGgo');
-        const isJPEG = base64Data.startsWith('/9j/');
-
-        if (isPNG || isJPEG) {
-
-          imageDataUrl = `data:${isPNG ? 'image/png' : 'image/jpeg'};base64,${base64Data}`;
-        } else {
-
-          const binaryString = atob(base64Data);
-          const bytes = new Uint8Array(binaryString.length);
-          for (let i = 0; i < binaryString.length; i++) bytes[i] = binaryString.charCodeAt(i);
-          zipBlob = new Blob([bytes]);
-        }
-      } else {
-
-        zipBlob = await response.blob();
-      }
-
-
-      if (!imageDataUrl && zipBlob) {
-        if (typeof JSZip === 'undefined') throw new Error('JSZip库未加载');
-
-        const zip = await JSZip.loadAsync(zipBlob);
-        let imageFile = null;
-        for (let filename in zip.files) {
-          if (filename.match(/\.(png|jpg|jpeg|webp)$/i)) {
-            imageFile = zip.files[filename];
-            break;
-          }
-        }
-        if (!imageFile) throw new Error('ZIP文件中未找到图片');
-
-        const imageBlob = await imageFile.async('blob');
-
-
-        imageDataUrl = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onloadend = () => resolve(reader.result);
-          reader.onerror = reject;
-          reader.readAsDataURL(imageBlob);
-        });
-      }
-
-      console.log(`✅ [NAI核心生成] 成功！`);
-      return {
-        imageUrl: imageDataUrl,
-        fullPrompt: finalPositivePrompt
-      };
-    }
-
+      return window.NovelAIConnection.generate(settings, model, apiKey, finalPositivePrompt, finalNegativePrompt, characterReference,
+        apiTrace || globalThis.ApiCallInspector?.step(null, '生成图片', { path: '生图 → NovelAI', chat: state.chats[chatId] }));
+  }
 
   function getCharacterNAIPrompts(chatId) {
 
@@ -806,351 +775,30 @@
 
 
   async function generateNovelAIImage() {
-    const apiKey = document.getElementById('novelai-api-key').value.trim();
-    const model = document.getElementById('novelai-model').value;
     const prompt = document.getElementById('nai-test-prompt').value.trim();
-
-    if (!apiKey) {
-      alert('请先配置NovelAI API Key！');
-      return;
-    }
-
-    if (!prompt) {
-      alert('请输入提示词！');
-      return;
-    }
-
-    const settings = getNovelAISettings();
-    const negativePrompt = document.getElementById('nai-test-negative').value.trim();
-
-    const statusDiv = document.getElementById('nai-test-status');
-    const resultDiv = document.getElementById('nai-test-result');
-    const errorDiv = document.getElementById('nai-test-error');
-    const generateBtn = document.getElementById('nai-generate-btn');
-
-    statusDiv.style.display = 'block';
-    resultDiv.style.display = 'none';
-    errorDiv.style.display = 'none';
-    generateBtn.disabled = true;
-    generateBtn.textContent = '生成中...';
-
+    if (!prompt) { alert('请输入提示词！'); return; }
+    const status = document.getElementById('nai-test-status');
+    const result = document.getElementById('nai-test-result');
+    const error = document.getElementById('nai-test-error');
+    const button = document.getElementById('nai-generate-btn');
+    if (button.disabled) return;
+    status.style.display = 'block'; status.textContent = '正在生成，请稍候…';
+    result.style.display = 'none'; error.style.display = 'none'; button.disabled = true;
+    button.textContent = '生成中…';
     try {
-      const [width, height] = settings.resolution.split('x').map(Number);
-
-
-      let requestBody;
-
-      if (model.includes('nai-diffusion-4')) {
-
-        requestBody = {
-          input: prompt,
-          model: model,
-          action: 'generate',
-          parameters: {
-            params_version: 3, // V4必须使用版本3
-            width: width,
-            height: height,
-            scale: settings.cfg_scale,
-            sampler: settings.sampler,
-            steps: settings.steps,
-            seed: settings.seed === -1 ? Math.floor(Math.random() * 9999999999) : settings.seed,
-            n_samples: 1,
-            ucPreset: settings.uc_preset,
-            qualityToggle: settings.quality_toggle,
-            autoSmea: false,
-            dynamic_thresholding: false,
-            controlnet_strength: 1,
-            legacy: false,
-            add_original_image: true,
-            cfg_rescale: 0,
-            noise_schedule: 'karras', // V4使用karras
-            legacy_v3_extend: false,
-            skip_cfg_above_sigma: null,
-            use_coords: false,
-            legacy_uc: false,
-            normalize_reference_strength_multiple: true,
-            inpaintImg2ImgStrength: 1,
-            characterPrompts: [],
-
-            v4_prompt: {
-              caption: {
-                base_caption: prompt,
-                char_captions: []
-              },
-              use_coords: false,
-              use_order: true
-            },
-
-            v4_negative_prompt: {
-              caption: {
-                base_caption: negativePrompt,
-                char_captions: []
-              },
-              legacy_uc: false
-            },
-            negative_prompt: negativePrompt,
-            deliberate_euler_ancestral_bug: false,
-            prefer_brownian: true
-
-          }
-        };
-      } else {
-
-        requestBody = {
-          input: prompt,
-          model: model,
-          action: 'generate',
-          parameters: {
-            width: width,
-            height: height,
-            scale: settings.cfg_scale,
-            sampler: settings.sampler,
-            steps: settings.steps,
-            seed: settings.seed === -1 ? Math.floor(Math.random() * 9999999999) : settings.seed,
-            n_samples: 1,
-            ucPreset: settings.uc_preset,
-            qualityToggle: settings.quality_toggle,
-            sm: settings.smea,
-            sm_dyn: settings.smea_dyn,
-            dynamic_thresholding: false,
-            controlnet_strength: 1,
-            legacy: false,
-            add_original_image: false,
-            cfg_rescale: 0,
-            noise_schedule: 'native',
-            negative_prompt: negativePrompt
-          }
-        };
-      }
-
-      console.log('📤 发送请求到 NovelAI API');
-      console.log('📊 使用模型:', model);
-      console.log('📋 请求体:', JSON.stringify(requestBody, null, 2));
-
-
-      let apiUrl;
-
-
-      if (model.includes('nai-diffusion-4')) {
-
-        apiUrl = 'https://image.novelai.net/ai/generate-image-stream';
-      } else {
-
-        apiUrl = 'https://image.novelai.net/ai/generate-image';
-      }
-
-      let corsProxy = settings.cors_proxy;
-
-
-      if (corsProxy === 'custom') {
-        corsProxy = settings.custom_proxy_url || '';
-      }
-
-
-      if (corsProxy && corsProxy !== '') {
-        apiUrl = corsProxy + encodeURIComponent(apiUrl);
-      }
-
-
-      const isChrome = /Chrome/.test(navigator.userAgent) && !/Edg/.test(navigator.userAgent);
-      let fetchOptions = {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + apiKey
-        },
-        body: JSON.stringify(requestBody)
-      };
-
-
-      if (isChrome) {
-        console.log('🔧 检测到Chrome浏览器，启用headers兼容性处理');
-        const cleanHeaders = {};
-        for (const [key, value] of Object.entries(fetchOptions.headers)) {
-
-          cleanHeaders[key] = value.replace(/[^\x00-\xFF]/g, '');
-        }
-        fetchOptions.headers = cleanHeaders;
-      }
-
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 180000);
-      fetchOptions.signal = controller.signal;
-      let response;
-      try {
-        response = await fetch(apiUrl, fetchOptions);
-      } catch (error) {
-        if (error.name === 'AbortError') {
-          throw new Error('NovelAI 测试请求超时（超过3分钟），请检查网络或稍后重试。');
-        }
-        throw error;
-      } finally {
-        clearTimeout(timeoutId);
-      }
-
-      console.log('Response status:', response.status);
-      console.log('Response headers:', [...response.headers.entries()]);
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.error('API错误响应:', errorText);
-        throw new Error(`API请求失败 (${response.status}): ${errorText}`);
-      }
-
-
-      const contentType = response.headers.get('content-type');
-      console.log('Content-Type:', contentType);
-
-
-      let zipBlob;
-      if (contentType && contentType.includes('text/event-stream')) {
-        console.log('检测到 SSE 流式响应，开始解析...');
-        statusDiv.textContent = '正在接收流式数据...';
-
-
-        const text = await response.text();
-        console.log('收到 SSE 数据，大小:', text.length);
-
-        const lines = text.trim().split('\n');
-        let base64Data = null;
-
-        for (let i = lines.length - 1; i >= 0; i--) {
-          const line = lines[i].trim();
-          if (line.startsWith('data: ') && line !== 'data: [DONE]') {
-            const dataContent = line.substring(6);
-
-
-            try {
-              const jsonData = JSON.parse(dataContent);
-
-
-              if (jsonData.event_type === 'final' && jsonData.image) {
-                base64Data = jsonData.image;
-                console.log('✅ 找到 final 事件的图片数据');
-                break;
-              }
-
-
-              if (jsonData.data) {
-                base64Data = jsonData.data;
-                console.log('从 JSON.data 中提取图片数据');
-                break;
-              }
-              if (jsonData.image) {
-                base64Data = jsonData.image;
-                console.log('从 JSON.image 中提取图片数据');
-                break;
-              }
-            } catch (e) {
-
-              base64Data = dataContent;
-              console.log('直接使用 base64 数据');
-              break;
-            }
-          }
-        }
-
-        if (!base64Data) {
-          throw new Error('无法从 SSE 响应中提取图片数据');
-        }
-
-
-        const isPNG = base64Data.startsWith('iVBORw0KGgo');
-        const isJPEG = base64Data.startsWith('/9j/');
-
-        if (isPNG || isJPEG) {
-          console.log('✅ 检测到直接的图片 base64 数据 (PNG/JPEG)');
-
-          const binaryString = atob(base64Data);
-          const bytes = new Uint8Array(binaryString.length);
-          for (let i = 0; i < binaryString.length; i++) {
-            bytes[i] = binaryString.charCodeAt(i);
-          }
-          const imageBlob = new Blob([bytes], {
-            type: isPNG ? 'image/png' : 'image/jpeg'
-          });
-          console.log('图片 Blob 创建成功，大小:', imageBlob.size);
-
-          // 直接显示图片
-          setNaiResultImageFromBlob(imageBlob);
-          statusDiv.style.display = 'none';
-          resultDiv.style.display = 'block';
-          console.log('✅ 图片显示成功！🎨');
-          return;
-        }
-
-
-        console.log('当作 ZIP 文件处理...');
-        const binaryString = atob(base64Data);
-        const bytes = new Uint8Array(binaryString.length);
-        for (let i = 0; i < binaryString.length; i++) {
-          bytes[i] = binaryString.charCodeAt(i);
-        }
-        zipBlob = new Blob([bytes]);
-        console.log('ZIP Blob 大小:', zipBlob.size);
-
-      } else {
-
-        zipBlob = await response.blob();
-        console.log('收到数据，类型:', zipBlob.type, '大小:', zipBlob.size);
-      }
-
-
-      try {
-
-        if (typeof JSZip === 'undefined') {
-          throw new Error('JSZip库未加载，请刷新页面重试');
-        }
-
-        statusDiv.textContent = '正在解压图片...';
-
-        const zip = await JSZip.loadAsync(zipBlob);
-        console.log('ZIP文件内容:', Object.keys(zip.files));
-
-        let imageFile = null;
-        for (let filename in zip.files) {
-          if (filename.match(/\.(png|jpg|jpeg|webp)$/i)) {
-            imageFile = zip.files[filename];
-            console.log('找到图片文件:', filename);
-            break;
-          }
-        }
-
-        if (!imageFile) {
-          throw new Error('ZIP文件中未找到图片');
-        }
-
-        const imageBlob = await imageFile.async('blob');
-        console.log('提取的图片大小:', imageBlob.size);
-
-        const imageUrl = setNaiResultImageFromBlob(imageBlob);
-        console.log('生成的图片URL:', imageUrl);
-
-        statusDiv.style.display = 'none';
-        resultDiv.style.display = 'block';
-
-      } catch (zipError) {
-        console.error('ZIP解压失败:', zipError);
-
-        console.log('尝试直接作为图片显示...');
-
-        if (zipBlob.type.startsWith('image/')) {
-          setNaiResultImageFromBlob(zipBlob);
-          statusDiv.style.display = 'none';
-          resultDiv.style.display = 'block';
-        } else {
-          throw new Error('图片格式处理失败: ' + zipError.message);
-        }
-      }
-
-    } catch (error) {
-      console.error('NovelAI生成失败:', error);
-      statusDiv.style.display = 'none';
-      errorDiv.style.display = 'block';
-      errorDiv.textContent = '生成失败: ' + error.message;
+      // 测试前保存当前连接，聊天随后使用同样的地址、模型和Key。
+      const settings = await window.NovelAISettings.save();
+      const model = localStorage.getItem('novelai-model');
+      const key = localStorage.getItem('novelai-api-key');
+      const negative = document.getElementById('nai-test-negative').value.trim() || settings.default_negative;
+      const positive = [prompt, settings.default_positive].filter(Boolean).join(', ');
+      const generated = await window.NovelAIConnection.generate(settings, model, key, positive, negative);
+      if (typeof releaseNaiResultObjectUrl === 'function') releaseNaiResultObjectUrl();
+      document.getElementById('nai-result-image').src = generated.imageUrl;
+      result.style.display = 'block';
+    } catch (e) {
+      error.style.display = 'block'; error.textContent = '生成失败: ' + e.message;
     } finally {
-      generateBtn.disabled = false;
-      generateBtn.textContent = '生成图像';
+      status.style.display = 'none'; button.disabled = false; button.textContent = '生成图像';
     }
   }
-

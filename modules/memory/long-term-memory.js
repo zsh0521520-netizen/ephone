@@ -220,6 +220,7 @@ document.addEventListener('DOMContentLoaded', () => {
 function openLongTermMemoryScreen() {
   if (!state.activeChatId) return;
   const chat = state.chats[state.activeChatId];
+  if (window.GroupMemory?.independent(chat)) return window.GroupMemoryUI.open(chat);
   
   // 显示/隐藏 tab 栏
   const tabBar = document.getElementById('memory-tab-bar');
@@ -582,7 +583,7 @@ function renderStructuredMemoryView() {
         currentContent = currentContent.replace(/"/g, '"').replace(/&#39;/g, "'");
       }
       
-      const newContent = await showCustomPrompt('编辑记忆条目', '修改内容：', currentContent);
+      const newContent = await showCustomPrompt('编辑记忆条目', '修改内容：', currentContent, 'textarea', '', { allowFullscreen: true });
       if (newContent !== null && newContent.trim() !== '') {
         window.structuredMemoryManager.editEntry(chat, category, index, newContent.trim());
         await db.chats.put(chat);

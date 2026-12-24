@@ -13,7 +13,7 @@ window.openTokenBreakdown = async function() {
   body.innerHTML = '<div style="text-align:center;padding:30px;color:#8a8a8a;">计算中...</div>';
   document.getElementById('token-breakdown-modal').classList.add('visible');
 
-  const maxMemory = parseInt(document.getElementById('max-memory').value) || 10;
+  const maxMemory = window.ShortTermMemory.effectiveLimit(window.ShortTermMemory.formChat(chat));
   const linkedMemoryCount = parseInt(document.getElementById('linked-memory-count').value) || 10;
   const isOfflineMode = document.getElementById('offline-mode-toggle').checked;
   const aiPersona = document.getElementById('ai-persona').value;
@@ -47,7 +47,7 @@ window.openTokenBreakdown = async function() {
     const linkedChatIds = Array.from(document.querySelectorAll('#linked-chats-checkboxes-container input:checked')).map(cb => cb.value);
     for (const linkedId of linkedChatIds) {
       const linkedChat = state.chats[linkedId];
-      if (linkedChat && linkedChat.history.length > 0) {
+      if (linkedChat && (!window.GroupMemory || window.GroupMemory.canMount(chat, linkedChat)) && linkedChat.history.length > 0) {
         linkedStr += linkedChat.history.slice(-linkedMemoryCount).map(msg => String(msg.content)).join('\n');
       }
     }

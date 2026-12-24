@@ -111,7 +111,7 @@
 
   function toGeminiRequestData(model, apiKey, systemInstruction, messagesForDecision, options) {
     options = options || {};
-    const apiTemperature = state.globalSettings.apiTemperature || 0.8;
+    const apiTemperature = state.globalSettings?.apiTemperatureEnabled === false ? undefined : state.globalSettings?.apiTemperature ?? 0.8;
     const apiTopP = state.globalSettings.apiTopP !== undefined ? state.globalSettings.apiTopP : 1.0;
     const apiPresencePenalty = state.globalSettings.apiPresencePenalty !== undefined ? state.globalSettings.apiPresencePenalty : 0.0;
     const apiFrequencyPenalty = state.globalSettings.apiFrequencyPenalty !== undefined ? state.globalSettings.apiFrequencyPenalty : 0.0;
@@ -441,6 +441,17 @@
     }
   }
 
+
+  function getDefaultNarratorPrompt(isGroup) {
+    const requirement = isGroup
+      ? '- 作为导演，你【必须】在回复的 JSON 数组中包含一个 "narration" 的对象。'
+      : '- 你【必须】在回复的JSON数组中，包含至少一个类型为 "narration" 的对象。';
+    return `# 【旁白模式开启 (必须执行)】
+${requirement}
+- 用于描写当前场景的气氛、环境变化、或者以第三人称视角的心理活动。
+- 格式: \`{"type": "narration", "content": "空气中弥漫着尴尬的气息，窗外的蝉鸣声显得格外刺耳..."}\`
+- 位置: 可以放在对话前作为铺垫，也可以放在对话后作为留白。`;
+  }
 
   // ========== 提示词变量替换与旧版兼容 ==========
   function replaceTemplateVars(template, contextMap) {

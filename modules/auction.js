@@ -66,12 +66,14 @@
       let isGemini = proxyUrl.includes('generativelanguage');
       let config = toGeminiRequestData(model, apiKey, systemPrompt, [{ role: 'user', content: '生成一件拍品' }]);
 
+      const apiTrace = globalThis.ApiCallInspector?.step(null, "生成本轮拍卖商品", { path: "拍卖行" });
       const response = isGemini ?
-        await fetch(config.url, config.data) :
+        await fetch(config.url, { ...config.data, apiTrace }) :
         await fetch(`${proxyUrl}/v1/chat/completions`, {
+          apiTrace,
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-          body: JSON.stringify({ model: model, messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: '生成一件拍品' }], temperature: 1.0 })
+          body: JSON.stringify({ model: model, messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: '生成一件拍品' }], temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 1.0 })
         });
 
       if (!response.ok) throw new Error("API请求失败");
@@ -352,7 +354,7 @@
         if (cardIndex > -1) {
           wallet.kinshipCards[cardIndex].spent = (wallet.kinshipCards[cardIndex].spent || 0) + finalPrice;
           await db.userWallet.put(wallet);
-          await db.userTransactions.add({ timestamp: Date.now(), type: 'expense', amount: finalPrice, description: `亲属卡黑市-${item.name}` });
+          await db.userTransactions.add({ ...window.StoryTime?.transaction(chatId), timestamp: Date.now(), type: 'expense', amount: finalPrice, description: `亲属卡黑市-${item.name}` });
         } else {
           alert("支付异常：未找到对应的亲属卡记录。");
           return;
@@ -375,7 +377,8 @@
       if (providerChatId) {
         const providerChat = state.chats[providerChatId];
         if (providerChat) {
-          providerChat.history.push({ role: 'system', content: `[消费通知：用户使用你的亲属卡在黑市拍卖行消费了 ¥${finalPrice}，购买了"${item.name}"。]`, timestamp: Date.now(), isHidden: true });
+          const { user, character } = window.RemarkNames.participantNames(providerChat);
+          providerChat.history.push({ role: 'system', content: `[消费通知：${user}使用${character ? `${character}的` : ''}亲属卡在黑市拍卖行消费了 ¥${finalPrice}，购买了“${item.name}”。]`, timestamp: Date.now(), isHidden: true });
           await db.chats.put(providerChat);
         }
       }
@@ -385,7 +388,8 @@
         if (charId === providerChatId) continue;
         const char = state.chats[charId];
         if (char) {
-          char.history.push({ role: 'system', content: `[系统提示：在刚才的黑市拍卖中，用户以 ¥${finalPrice} 的价格击败了在场的竞拍者（包括你），赢得了"${item.name}"。]`, timestamp: Date.now(), isHidden: true });
+          const { user, character } = window.RemarkNames.participantNames(char);
+          char.history.push({ role: 'system', content: `[系统提示：${user}以 ¥${finalPrice} 拍下了“${item.name}”。${character ? `${character}也参与了竞拍。` : ''}]`, timestamp: Date.now(), isHidden: true });
           await db.chats.put(char);
         }
       }
@@ -394,10 +398,11 @@
         const chat = state.chats[winner.id];
         if (chat) {
           await showCustomAlert("竞拍结束", `恭喜！您的好友【${winner.name}】以 ¥${finalPrice.toLocaleString()} 成功拍得宝物！`);
-          chat.history.push({ role: 'system', content: `[系统提示：你刚刚在拍卖会上斥资 ¥${finalPrice.toLocaleString()} 拍下了"${item.name}"(${item.description})。请根据你的人设和与用户的关系，决定怎么处理这个物品。]`, timestamp: Date.now(), isHidden: true });
+          const { character } = window.RemarkNames.participantNames(chat);
+          chat.history.push({ role: 'system', content: `[系统提示：${character}刚刚在拍卖会上以 ¥${finalPrice.toLocaleString()} 拍下了“${item.name}”（${item.description}）。请根据人设决定如何处理这个物品。]`, timestamp: Date.now(), isHidden: true });
           await db.chats.put(chat);
           const confirmJump = await showCustomConfirm("去看看？", `${winner.name} 似乎有话对你说。`, { confirmText: "前往聊天" });
-          if (confirmJump) { openChat(winner.id); triggerAiResponse(); }
+          if (confirmJump) { openChat(winner.id); triggerAiResponse({ chatId: winner.id, apiAction: '回应拍卖赠礼', apiTrigger: '查看拍卖结果中的赠礼' }); }
         }
       } else {
         await showCustomAlert("拍卖结束", `很遗憾，被【${winner.name}】以 ¥${finalPrice.toLocaleString()} 拍走了。`);
@@ -461,13 +466,15 @@
     const giftMessage = { role: 'user', type: 'gift', timestamp: Date.now(), items: [{ name: `[稀世珍宝] ${item.name}`, price: price, imageUrl: imageUrl, quantity: 1 }], total: price, recipients: null };
     chat.history.push(giftMessage);
 
-    const hiddenMessage = { role: 'system', content: `[系统提示：用户刚刚在黑市拍卖会上，斥巨资（¥${price.toLocaleString()}）拍下了稀世珍宝"${item.name}"并直接送给了你。物品描述：${item.description}。这是极其贵重的礼物，请根据你的人设做出强烈的反应。]`, timestamp: Date.now() + 1, isHidden: true };
+    const { user, character } = window.RemarkNames.participantNames(chat);
+    const giftTarget = character ? `送给了${character}` : '作为礼物送出';
+    const hiddenMessage = { role: 'system', content: `[系统提示：${user}在黑市拍卖会上花费 ¥${price.toLocaleString()} 拍下了“${item.name}”，并${giftTarget}。物品描述：${item.description}。请根据人设回应。]`, timestamp: Date.now() + 1, isHidden: true };
     chat.history.push(hiddenMessage);
 
     await db.chats.put(chat);
     await showCustomAlert("赠送成功", `礼物已送达给 ${chat.name}！正在前往聊天界面...`);
     showScreen('chat-list-screen');
-    setTimeout(() => { openChat(chatId); triggerAiResponse(); }, 300);
+    setTimeout(() => { openChat(chatId); triggerAiResponse({ chatId, apiAction: '回应拍卖赠礼', apiTrigger: '赠送拍卖获得的礼物' }); }, 300);
   }
 
   async function openInventoryModal() {

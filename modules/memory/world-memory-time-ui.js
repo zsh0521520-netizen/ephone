@@ -18,7 +18,7 @@
     return `<div class="memory-time-settings" data-memory-time-chat="${escape(chat.id)}">
       ${toggle('linked', '新记忆跟随世界时间', c.linked)}
       <div class="memory-time-help" data-memory-time-status aria-live="polite"></div>
-      <div class="memory-time-help">自动保存，只影响之后的新消息；旧记忆不改动。</div>
+      <div class="memory-time-help">更改世界时钟时，可选择是否转换历史记录。</div>
       <button type="button" class="memory-time-disclosure" data-memory-time-expand aria-expanded="false"><span>时间规则</span><span data-memory-time-expand-label>展开</span></button>
       <div data-memory-time-advanced hidden>
         ${select('scope', '规则来源', !own || own.inherit !== false ? 'global' : 'chat', [['global', '跟随全局默认'], ['chat', '本聊天单独设置']])}
@@ -29,13 +29,13 @@
         ${select('decayBasis', '新记忆时间衰减', c.decayBasis, [['world', '按世界时间'], ['real', '按现实时间'], ['off', '不按时间衰减']])}
         <label class="memory-time-row"><span>衰减半衰期（天）</span><input data-memory-time="halfLifeDays" class="settings-num-input memory-time-number" type="number" min="0.01" step="any" value="${c.halfLifeDays}"></label>
         <div class="memory-time-actions"><button type="button" data-memory-time-save-global>将这些规则保存为全局默认</button></div>
-        ${select('clockMode', '本聊天世界时钟', c.clockMode, [['global', '使用现有世界时钟'], ['independent', '使用独立世界时钟']])}
+        ${select('clockMode', '本聊天世界时钟', c.clockMode, [['real','使用现实时间'], ['global', '使用现有世界时钟'], ['independent', '使用独立世界时钟']])}
         <div data-memory-time-own-clock ${c.clockMode === 'independent' ? '' : 'hidden'}>
           <label class="memory-time-field"><span>独立日期与时间</span><input data-memory-clock-date type="datetime-local" class="settings-num-input" value="${e.toInput(current.time, current.timeZone)}"></label>
           <label class="memory-time-field"><span>时区</span><input data-memory-clock-zone class="settings-num-input" value="${escape(current.timeZone)}" placeholder="Asia/Shanghai 或 UTC"></label>
           <label class="memory-time-row"><span>流逝倍率</span><input data-memory-clock-rate type="number" min="0" step="any" class="settings-num-input memory-time-number" value="${current.rate}"></label>
           <div class="memory-time-actions"><button type="button" data-memory-clock-apply>应用独立时间</button><button type="button" data-memory-clock-pause>${current.paused ? '继续独立时间' : '暂停独立时间'}</button></div>
-          <div class="memory-time-help">倍率 1 为正常流逝，0 为固定时间。修改日期只影响之后消息。</div>
+          <div class="memory-time-help">倍率 1 为正常流逝，0 为固定时间。点「应用独立时间」选择如何处理历史记录。</div>
         </div>
         ${select('timelineId', '当前时间线', c.timelineId, timelines.map(item => [escape(item.id), escape(item.name)]))}
         <div class="memory-time-actions"><button type="button" data-memory-time-new-timeline>新建时间线</button></div>
@@ -63,7 +63,14 @@
   function refreshAll(chat) {
     document.querySelectorAll('.memory-time-settings').forEach(root => {
       const item = window.state?.chats?.[root.dataset.memoryTimeChat];
-      if (item && (!chat || item.id === chat.id)) refresh(root, item);
+      if (item && (!chat || item.id === chat.id)) {
+        refresh(root, item);
+        const clock = engine().clock(item);
+        root.querySelector('[data-memory-clock-date]').value = engine().toInput(clock.time,clock.timeZone);
+        root.querySelector('[data-memory-clock-zone]').value = clock.timeZone;
+        root.querySelector('[data-memory-clock-rate]').value = clock.rate;
+        window.StoryTimeDialog?.refresh(item);
+      }
     });
   }
   function bind(root, chat) {
@@ -82,7 +89,7 @@
       if (saving) return;
       saving = true;
       root.querySelectorAll('input, select, button').forEach(input => { input.disabled = true; });
-      try { await action(); refreshAll(); toast('记忆时间设置已保存'); }
+      try { const saved = await action(); refreshAll(); if (saved === false) return; toast('记忆时间设置已保存'); }
       catch (error) { refresh(root, chat); toast(error.message || '保存失败，请重试', 'error'); }
       finally { saving = false; root.querySelectorAll('input, select, button').forEach(input => { input.disabled = false; }); }
     }
@@ -99,8 +106,9 @@
         next.clock = { anchorTime: clock.time, anchorReal: Date.now(), timeZone: clock.timeZone, rate: clock.rate, paused: clock.paused, pausedAt: clock.paused ? Date.now() : null, pauseHistory: [] };
       }
       if (key === 'timelineId') next.timelineName = next.timelines?.find(item => item.id === value)?.name || current.timelineName;
-      await engine().saveConfig(chat, next);
+      if (key !== 'clockMode') await engine().saveConfig(chat, next);
       if (key === 'clockMode') {
+        if (!await window.StoryTime.change(chat,next)) return false;
         const clock = engine().clock(chat);
         root.querySelector('[data-memory-clock-date]').value = engine().toInput(clock.time, clock.timeZone);
         root.querySelector('[data-memory-clock-zone]').value = clock.timeZone;
@@ -118,7 +126,7 @@
       if (!Number.isFinite(rate) || rate < 0) throw new Error('倍率必须是大于或等于 0 的数字');
       const anchorTime = engine().parseInput(root.querySelector('[data-memory-clock-date]').value, timeZone);
       const c = engine().config(chat);
-      await engine().saveConfig(chat, { ...c, inherit: chat.settings.memoryTime?.inherit !== false,
+      return window.StoryTime.change(chat, { ...c, inherit: chat.settings.memoryTime?.inherit !== false,
         clockMode: 'independent', clock: { ...c.clock, anchorTime, anchorReal: Date.now(), rate, timeZone, paused: !!c.clock?.paused } });
     }));
     root.querySelector('[data-memory-clock-pause]').addEventListener('click', () => act(async () => {
@@ -158,20 +166,27 @@
   function mount(chat) {
     const host = document.getElementById('memory-time-settings-host');
     if (!host || !chat) return;
+    window.StoryTimeDialog?.mount(chat);
     host.innerHTML = render(chat);
     bind(host.firstElementChild, chat);
   }
   async function detail(chat, fragment) {
     const e = engine();
+    const manager = window.vectorMemoryManager;
+    const legacy = !fragment.clockVersion;
+    const settings = e.config(chat);
+    const timelines = settings.timelines || [{ id: settings.timelineId, name: settings.timelineName }];
     const timeZone = fragment.memoryTimeZone || e.zone();
     const panel = document.createElement('div');
     panel.className = 'vm-fullscreen-panel memory-time-detail';
-    const options = [['keep', '保留当前日期'], ['auto', '恢复提取时的自动规则'], ['world', '来源消息的世界时间'],
-      ['real', '来源消息的现实时间'], ['explicit', '原文明示日期'], ['unknown', '时间不明'], ['manual', '自己指定日期']];
+    const options = [['keep', '保留当前日期'], ['unknown', '时间不明'], ['manual', '自己指定日期']];
+    if (!legacy) options.push(['auto', '恢复提取时的自动规则'], ['world', '来源消息的世界时间'],
+      ['real', '来源消息的现实时间'], ['explicit', '原文明示日期']);
     panel.innerHTML = `<div class="vm-panel-header"><button type="button" class="memory-time-back" data-time-close aria-label="返回">‹</button><span class="vm-panel-title">记忆时间</span><span class="memory-time-header-spacer"></span></div>
       <div class="vm-panel-body memory-time-settings"><div class="memory-time-help">${escape(fragment.content)}</div>
-      <div class="memory-time-help">当前日期：${escape(window.MemoryExtractionSupport.formatTime(fragment))} · ${e.label(fragment)}</div>
-      <div class="memory-time-help">记录写入：${escape(e.format(fragment.createdAt, e.zone()))} · 时间线：${escape(fragment.timelineName || '默认时间线')}</div>
+      <div class="memory-time-help">当前日期：${escape(window.MemoryExtractionSupport.formatTime(fragment))} · ${legacy ? '旧版记忆' : escape(e.label(fragment))}</div>
+      <div class="memory-time-help">记录写入：${escape(e.format(fragment.createdAt, e.zone()))} · 时间线：${escape(legacy ? '未指定' : fragment.timelineName || fragment.timelineId)}</div>
+      ${legacy ? select('assignTimeline', '归入时间线', '', [['', '保留旧版归属'], ...timelines.map((item, index) => [String(index), escape(item.name)])]) : ''}
       ${select('dateSource', '日期来源', 'keep', options)}
       <div data-time-manual hidden><label class="memory-time-field"><span>事件时间</span><input type="datetime-local" data-time-start class="settings-num-input" value="${e.toInput(fragment.memoryTime, timeZone)}"></label>
       <label class="memory-time-field"><span>结束时间（可留空）</span><input type="datetime-local" data-time-end class="settings-num-input" value="${e.toInput(fragment.memoryTimeEnd, timeZone)}"></label>
@@ -179,11 +194,13 @@
       <div class="memory-time-help" data-time-preview aria-live="polite"></div>
       <div class="memory-time-help">时间依据：${escape(fragment.timeEvidence || '未记录明确日期原文')}</div>
       <div class="memory-time-evidence">${(fragment.sourceEvidence || []).map(source => `<p>${escape(source.content)}</p>`).join('')}</div>
-      <div class="memory-time-actions"><button type="button" data-time-save>保存日期</button><button type="button" data-time-close>取消</button></div></div>`;
+      <div class="memory-time-actions"><button type="button" data-time-save>保存</button><button type="button" data-time-close>取消</button></div></div>`;
     document.body.appendChild(panel);
     panel.querySelectorAll('[data-time-close]').forEach(button => button.addEventListener('click', () => panel.remove()));
     let pending = null;
     const sourceSelect = panel.querySelector('[data-memory-time="dateSource"]');
+    const timelineSelect = panel.querySelector('[data-memory-time="assignTimeline"]');
+    const selectedTimeline = () => timelineSelect?.value ? timelines[Number(timelineSelect.value)] : null;
     function resolve() {
       const choice = sourceSelect.value;
       panel.querySelector('[data-time-manual]').hidden = choice !== 'manual';
@@ -218,25 +235,43 @@
       return { ...result, timeBasis: 'manual', timeSource: choice === 'explicit' ? result.timeSource : choice, automaticTime: fragment.automaticTime };
     }
     const preview = () => {
-      try { pending = resolve(); panel.querySelector('[data-time-preview]').textContent = pending ? `将改为：${window.MemoryExtractionSupport.formatTime(pending)}` : '日期保持原样'; }
+      try {
+        pending = resolve();
+        const timeline = selectedTimeline();
+        const date = pending ? `将改为：${window.MemoryExtractionSupport.formatTime({ ...fragment, ...pending })}` : '日期保持原样';
+        panel.querySelector('[data-time-preview]').textContent = timeline ? `将归入「${timeline.name}」 · ${date}` : date;
+      }
       catch (error) { pending = null; panel.querySelector('[data-time-preview]').textContent = error.message; }
     };
     sourceSelect.addEventListener('change', preview);
+    timelineSelect?.addEventListener('change', preview);
     panel.querySelectorAll('input').forEach(input => input.addEventListener('change', preview));
     panel.querySelector('[data-time-save]').addEventListener('click', async event => {
       const button = event.currentTarget;
       button.disabled = true;
       try {
-        if (window.vectorMemoryManager._extractionLocks.get(chat)) throw new Error('请先结束记忆提取再修改日期');
+        if (manager._extractionLocks.get(chat)) throw new Error('请先结束当前记忆任务');
+        if (manager.getFragment(chat, fragment.id) !== fragment) throw new Error('这条记忆已经变化，请重新打开详情');
         pending = resolve();
-        if (!pending) { panel.remove(); return; }
+        const timeline = selectedTimeline();
+        if (!pending && !timeline) { panel.remove(); return; }
         const before = JSON.parse(JSON.stringify(fragment));
+        const vm = manager.getVariableMemory(chat);
+        const cache = vm._retrievalCache;
+        if (timeline) Object.assign(fragment, {
+          clockVersion: 1, timelineId: timeline.id, timelineName: timeline.name, timeSource: 'real', memoryTimeZone: timeZone,
+          memoryTime: window.MemoryExtractionSupport.validTime(fragment.memoryTime), timeBasis: fragment.timeBasis || 'manual'
+        });
         Object.assign(fragment, pending);
+        vm._retrievalCache = manager._emptyRetrievalCache();
         try { await window.db.chats.put(chat); }
-        catch (error) { Object.keys(fragment).forEach(key => delete fragment[key]); Object.assign(fragment, before); throw error; }
-        chat.variableMemory._retrievalCache = { query: '', resultIds: [], timestamp: 0, msgCount: 0 };
-        panel.remove(); renderVectorMemoryView(); toast('记忆日期已保存');
-      } catch (error) { toast(error.message, 'error'); }
+        catch (error) {
+          Object.keys(fragment).forEach(key => delete fragment[key]); Object.assign(fragment, before);
+          vm._retrievalCache = cache;
+          throw error;
+        }
+        panel.remove(); renderVectorMemoryView(); toast(timeline ? '已归入指定时间线' : '记忆日期已保存');
+      } catch (error) { panel.querySelector('[data-time-preview]').textContent = error.message; }
       finally { button.disabled = false; }
     });
     preview();

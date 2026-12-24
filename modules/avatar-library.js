@@ -591,6 +591,7 @@
     let isGemini = proxyUrl.includes('generativelanguage');
     let response;
 
+    const apiTrace = globalThis.ApiCallInspector?.step(null, "识别头像内容", { path: "头像库" });
     if (isGemini) {
       const mimeType = base64Url.match(/^data:(.*);base64/)[1];
       const base64Data = base64Url.split(',')[1];
@@ -609,6 +610,7 @@
         }]
       };
       response = await fetch(`${proxyUrl}/${model}:generateContent?key=${apiKey}`, {
+        apiTrace,
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
@@ -639,6 +641,7 @@
         ...(state.globalSettings.apiFrequencyPenaltyEnabled && state.globalSettings.apiFrequencyPenalty !== undefined ? { frequency_penalty: state.globalSettings.apiFrequencyPenalty } : {})
       };
       response = await fetch(`${proxyUrl}/v1/chat/completions`, {
+        apiTrace,
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -723,17 +726,19 @@
     }
   }
 
-  function getDisplayNameInGroup(groupChat, originalName) {
+  function getDisplayNameInGroup(groupChat, originalName, characterId) {
     if (!groupChat || !groupChat.isGroup || !originalName) {
       return originalName;
     }
 
+    if (window.CharacterIdentity && characterId != null) return window.CharacterIdentity.display(originalName, characterId, groupChat);
     const userOriginalName = state.qzoneSettings.nickname || '{{user}}';
     if (originalName === userOriginalName) {
       return groupChat.settings.myNickname || '我';
     }
 
-    const member = groupChat.members.find(m => m.originalName === originalName);
+    const matches = groupChat.members.filter(m => m.originalName === originalName || m.groupNickname === originalName);
+    const member = matches.length === 1 ? matches[0] : null;
     return member ? member.groupNickname : originalName;
   }
 

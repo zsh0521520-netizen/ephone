@@ -56,16 +56,18 @@
       // 3. 增加并发数：同时上传 6 个分片 (GitHub API 通常允许较高并发)
       const MAX_CONCURRENT_UPLOADS = 4;
 
+      const backupId = createCloudBackupId();
+      const includeHistory = cloudBackupIncludesCallHistory();
       let currentSliceIndex = 1;
-      let currentSliceData = {};
-      let currentSliceRawSize = 0;
+      let currentSliceData = exportBackupStorage(true);
+      let currentSliceRawSize = JSON.stringify(currentSliceData).length;
 
       // 并发控制队列
       const activeUploads = new Set();
       const errors = []; // 收集错误
 
       // --- 内部函数：执行单个分片上传 (独立作用域) ---
-      const triggerUploadTask = async (partIndex, dataSnapshot) => {
+      const triggerUploadTask = async (partIndex, dataSnapshot, lastPart = false) => {
         const partFilename = `${baseFilename}_part${partIndex}.json`;
         const finalPath = `${folderPath}${partFilename}`;
 
@@ -75,6 +77,8 @@
           timestamp: Date.now(),
           type: 'slice',
           part: partIndex,
+          backupId,
+          lastPart,
           data: dataSnapshot
         };
 
@@ -164,23 +168,22 @@
       };
 
       // --- 3. 流式遍历数据库 ---
-      const tablesToBackup = db.tables.filter(t => t.name !== 'mcpSecrets').map(t => t.name);
-
-      for (const tableName of tablesToBackup) {
-        const totalCount = await db.table(tableName).count();
-        if (totalCount === 0) continue;
+      for (const [tableName, table] of Object.entries(getBackupTables(includeHistory))) {
+        const totalCount = await table.count();
+        if (totalCount === 0) currentSliceData[tableName] = [];
 
         let offset = 0;
 
         while (offset < totalCount) {
-          const batch = await db.table(tableName).offset(offset).limit(DB_BATCH_SIZE).toArray();
+          const batch = await table.offset(offset).limit(DB_BATCH_SIZE).toArray();
 
-          for (const record of batch) {
+          for (const row of batch) {
+            const record = await encodeBackupRow(tableName, row, includeHistory);
             const recordStr = JSON.stringify(record);
             const recordSize = recordStr.length + tableName.length + 5;
 
             // 检查是否需要切片
-            if (currentSliceRawSize + recordSize > RAW_SIZE_LIMIT) {
+            if (currentSliceRawSize > 0 && currentSliceRawSize + recordSize > RAW_SIZE_LIMIT) {
 
               // --- 核心并发逻辑 ---
               // 1. 创建当前数据的快照 (深拷贝或直接引用，这里直接用引用因为下面会重置变量)
@@ -227,7 +230,7 @@
 
       // --- 4. 处理最后一个分片 ---
       if (currentSliceRawSize > 0 && errors.length === 0) {
-        const taskPromise = triggerUploadTask(currentSliceIndex, currentSliceData).catch(err => {
+        const taskPromise = triggerUploadTask(currentSliceIndex, currentSliceData, true).catch(err => {
           errors.push(err.message);
         });
         activeUploads.add(taskPromise);

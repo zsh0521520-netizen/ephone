@@ -484,3 +484,33 @@
     .rr-card-tools { gap: 4px; }
     .rr-icon-btn { width: 23px; height: 25px; }
 }
+.message-bubble.pending-group-reply {
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.pending-group-reply-text {
+  margin: 5px 0 8px;
+  white-space: pre-wrap;
+}
+
+.pending-group-reply-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pending-group-reply-actions button {
+  padding: 5px 8px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.pending-group-reply-actions button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

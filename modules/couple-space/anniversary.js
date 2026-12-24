@@ -18,7 +18,7 @@ async function handleCoupleSpaceAnnivHeartRequest(data) {
   if (!chat) return;
 
   try {
-    const ctx = buildDiaryAiContext(chat);
+    const ctx = await buildDiaryAiContext(chat);
     const { proxyUrl, apiKey, model } = getCoupleSpaceApiConfig();
     if (!proxyUrl || !model) return;
 
@@ -30,17 +30,19 @@ async function handleCoupleSpaceAnnivHeartRequest(data) {
 
     const isGemini = proxyUrl === GEMINI_API_URL;
     let response;
+    const apiTrace = globalThis.ApiCallInspector?.step(null, "生成点赞留言", { path: "情侣空间 → 纪念日", chat, trigger: data?.isAuto ? '自动任务' : undefined, target: { id: data?.annivId, type: "纪念日" } });
     if (isGemini) {
       const geminiConfig = toGeminiRequestData(model, apiKey, prompt, [{ role: 'user', content: '你要点爱心吗？' }]);
-      response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, geminiConfig.data);
+      response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, { ...geminiConfig.data, apiTrace });
     } else {
       response = await fetchCoupleSpaceWithTimeout(`${proxyUrl}/v1/chat/completions`, {
+        apiTrace,
         method: 'POST',
         headers: getCoupleSpaceRequestHeaders(apiKey),
         body: JSON.stringify({
           model,
           messages: [{ role: 'system', content: prompt }, { role: 'user', content: '你要点爱心吗？' }],
-          temperature: 0.7
+          temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.7
         })
       });
     }
@@ -76,10 +78,10 @@ async function handleCoupleSpaceAnnivCreateRequest(data) {
       return;
     }
 
-    const ctx = buildDiaryAiContext(chat);
+    const ctx = await buildDiaryAiContext(chat);
     const existingAnnivs = data.existingAnnivs || JSON.parse(localStorage.getItem('coupleAnniv_' + data.charId) || '[]');
     const existingList = existingAnnivs.map(a => `- "${a.title}" (${a.date})`).join('\n') || '(暂无)';
-    const todayStr = getCoupleSpaceLocalDateKey();
+    const todayStr = getCoupleSpaceLocalDateKey(window.StoryTime?.now(chat));
 
     const prompt = `你是"${ctx.charName}"。你的伴侣"${ctx.myNickname}"让你创建一个纪念日。根据你们的对话和关系，想一个有意义的纪念日。
 
@@ -115,17 +117,19 @@ ${existingList}
 
     const isGemini = proxyUrl === GEMINI_API_URL;
     let response;
+    const apiTrace = globalThis.ApiCallInspector?.step(null, "创建纪念日", { path: "情侣空间 → 纪念日", chat, trigger: data?.isAuto ? '自动任务' : undefined, target: { id: data?.annivId, type: "纪念日" } });
     if (isGemini) {
       const geminiConfig = toGeminiRequestData(model, apiKey, prompt, [{ role: 'user', content: '帮我创建一个纪念日吧' }]);
-      response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, geminiConfig.data);
+      response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, { ...geminiConfig.data, apiTrace });
     } else {
       response = await fetchCoupleSpaceWithTimeout(`${proxyUrl}/v1/chat/completions`, {
+        apiTrace,
         method: 'POST',
         headers: getCoupleSpaceRequestHeaders(apiKey),
         body: JSON.stringify({
           model,
           messages: [{ role: 'system', content: prompt }, { role: 'user', content: '帮我创建一个纪念日吧' }],
-          temperature: 0.7
+          temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.7
         })
       });
     }
@@ -142,7 +146,7 @@ ${existingList}
     if (result.title && result.date) {
       // Validate date: don't allow future dates beyond 1 year, and don't allow dates before 2020
       const resultDate = new Date(result.date + 'T00:00:00');
-      const now = new Date(); now.setHours(0,0,0,0);
+      const now = window.StoryTime?.now(chat) || new Date(); now.setHours(0,0,0,0);
       const daysDiff = Math.floor((now - resultDate) / 86400000);
       const maxFutureDays = 365;
       const minDate = new Date('2020-01-01');
@@ -201,8 +205,8 @@ async function triggerAnnivDiscovery(charId) {
   const settings = JSON.parse(localStorage.getItem('coupleAnnivSettings_' + charId) || '{}');
   if (!settings.autoEnabled) return;
 
-  const ctx = buildDiaryAiContext(chat);
-  const todayStr = getCoupleSpaceLocalDateKey();
+  const ctx = await buildDiaryAiContext(chat);
+  const todayStr = getCoupleSpaceLocalDateKey(window.StoryTime?.now(chat));
 
   const existingAnnivs = JSON.parse(localStorage.getItem('coupleAnniv_' + charId) || '[]');
   const existingList = existingAnnivs.map(a => `- "${a.title}" (${a.date})`).join('\n') || '(暂无)';
@@ -248,17 +252,19 @@ ${existingList}
   try {
     const isGemini = proxyUrl === GEMINI_API_URL;
     let response;
+    const apiTrace = globalThis.ApiCallInspector?.step(null, "自动发现纪念日", { path: "情侣空间 → 纪念日", chat, trigger: '自动任务' });
     if (isGemini) {
       const geminiConfig = toGeminiRequestData(model, apiKey, prompt, [{ role: 'user', content: '有新的纪念日吗？' }]);
-      response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, geminiConfig.data);
+      response = await fetchCoupleSpaceWithTimeout(geminiConfig.url, { ...geminiConfig.data, apiTrace });
     } else {
       response = await fetchCoupleSpaceWithTimeout(`${proxyUrl}/v1/chat/completions`, {
+        apiTrace,
         method: 'POST',
         headers: getCoupleSpaceRequestHeaders(apiKey),
         body: JSON.stringify({
           model,
           messages: [{ role: 'system', content: prompt }, { role: 'user', content: '有新的纪念日吗？' }],
-          temperature: 0.6
+          temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.6
         })
       });
     }
@@ -270,7 +276,7 @@ ${existingList}
     if (result.found && result.title && result.date) {
       // Validate date: reject truly unreasonable dates (before 2020 or more than 1 year in future)
       const resultDate = new Date(result.date + 'T00:00:00');
-      const now = new Date(); now.setHours(0,0,0,0);
+      const now = window.StoryTime?.now(chat) || new Date(); now.setHours(0,0,0,0);
       const minDate = new Date('2020-01-01');
       const maxFutureDate = new Date(now.getTime() + 365 * 86400000);
       if (resultDate < minDate || resultDate > maxFutureDate) {
@@ -285,7 +291,7 @@ ${existingList}
         type: result.type || 'custom',
         reason: result.reason || '',
         author: 'char',
-        createdAt: Date.now(),
+        createdAt: +(window.StoryTime?.now(charId) || new Date()), realDates:{ createdAt:Date.now() },
         hearts: { char: true },
         comments: []
       };

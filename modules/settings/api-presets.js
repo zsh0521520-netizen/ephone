@@ -73,8 +73,10 @@
     const preset = await db.apiPresets.get(selectedId);
     if (preset) {
       // 1. 加载预设 (这会覆盖当前的 config)
-      state.apiConfig = {
+      const nextApiConfig = {
         id: 'main',
+        embeddingConfig: state.apiConfig.embeddingConfig,
+        videoUnderstanding: state.apiConfig.videoUnderstanding,
         ...window.ttsProvider.apiFields({ ...state.apiConfig, ...preset }),
         proxyUrl: preset.proxyUrl,
         apiKey: preset.apiKey,
@@ -92,6 +94,13 @@
         minimaxApiKey: preset.minimaxApiKey,
         minimaxModel: preset.minimaxModel
       };
+
+      if (window.vectorMemoryManager) {
+        if (!await window.vectorMemoryManager.saveApiConfiguration(nextApiConfig)) {
+          await loadApiPresetsDropdown();
+          return;
+        }
+      } else Object.assign(state.apiConfig, nextApiConfig);
 
 
       const savedImgbbEnabled = localStorage.getItem('imgbb-enabled');
@@ -242,6 +251,9 @@
 
   function renderApiSettings(forcePresetId = null) {
     window.ttsSettings.loadApi();
+    window.EmbeddingApiSettings?.render();
+    window.PromptMacroSettings?.render();
+    window.ChatPromptVersionSettings?.render();
 
     document.getElementById('proxy-url').value = state.apiConfig.proxyUrl || '';
     document.getElementById('api-key').value = state.apiConfig.apiKey || '';
@@ -258,6 +270,7 @@
     document.getElementById('couplespace-api-key').value = state.apiConfig.couplespaceApiKey || '';
     document.getElementById('couplespace-model-input').value = state.apiConfig.couplespaceModel || '';
     document.getElementById('background-activity-switch').checked = state.globalSettings.enableBackgroundActivity || false;
+    document.getElementById('background-qzone-only-switch').checked = state.globalSettings.backgroundQzoneOnly === true;
     document.getElementById('background-interval-input').value = state.globalSettings.backgroundActivityInterval || 60;
     document.getElementById('block-cooldown-input').value = state.globalSettings.blockCooldownHours || 1;
     
@@ -276,6 +289,7 @@
 
     // 新增：读取心声和动态功能开关
     document.getElementById('global-enable-thoughts-switch').checked = state.globalSettings.enableThoughts || false;
+    document.getElementById('global-online-only-restriction-switch').checked = state.globalSettings.enableOnlineOnlyRestriction !== false;
     document.getElementById('global-enable-qzone-actions-switch').checked = state.globalSettings.enableQzoneActions || false;
 
     // 新增：读取自定义心声提示词设置
@@ -647,9 +661,12 @@
     document.getElementById('chat-list-render-window-input').value = state.globalSettings.chatListRenderWindow || 30;
     const tempSlider = document.getElementById('api-temperature-slider');
     const tempInput = document.getElementById('api-temperature-input');
-    const savedTemp = state.globalSettings.apiTemperature || 0.8;
+    const temperatureEnabled = document.getElementById('api-temperature-enabled');
+    const savedTemp = state.globalSettings.apiTemperature ?? 0.8;
     tempSlider.value = savedTemp;
     tempInput.value = savedTemp;
+    temperatureEnabled.checked = state.globalSettings.apiTemperatureEnabled !== false;
+    document.getElementById('api-temperature-config').style.display = temperatureEnabled.checked ? 'flex' : 'none';
     
     const topPSlider = document.getElementById('api-top-p-slider');
     const topPInput = document.getElementById('api-top-p-input');
@@ -752,27 +769,16 @@
     }
 
 
-    const novelaiEnabled = localStorage.getItem('novelai-enabled') === 'true';
-    const novelaiModel = localStorage.getItem('novelai-model') || 'nai-diffusion-4-5-full';
-    const novelaiApiKey = localStorage.getItem('novelai-api-key') || '';
+    const novelaiEnabled = (localStorage.getItem('novelai-enabled') ?? String(state.apiConfig.novelaiEnabled || false)) === 'true';
+    const novelaiModel = localStorage.getItem('novelai-model') || state.apiConfig.novelaiModel || 'nai-diffusion-4-5-full';
+    const novelaiApiKey = localStorage.getItem('novelai-api-key') ?? state.apiConfig.novelaiApiKey ?? '';
     document.getElementById('novelai-switch').checked = novelaiEnabled;
     document.getElementById('novelai-model').value = novelaiModel;
     document.getElementById('novelai-api-key').value = novelaiApiKey;
     document.getElementById('novelai-details').style.display = novelaiEnabled ? 'block' : 'none';
+    window.NovelAISettings?.load();
 
-    // Google Imagen 设置加载
-    const googleImagenEnabled = localStorage.getItem('google-imagen-enabled') === 'true';
-    const googleImagenModel = localStorage.getItem('google-imagen-model') || 'imagen-4.0-generate-001';
-    const googleImagenApiKey = localStorage.getItem('google-imagen-api-key') || '';
-    const googleImagenSettings = getGoogleImagenSettings();
-    document.getElementById('google-imagen-switch').checked = googleImagenEnabled;
-    document.getElementById('google-imagen-model').value = googleImagenModel;
-    document.getElementById('google-imagen-api-key').value = googleImagenApiKey;
-    document.getElementById('google-imagen-endpoint').value = googleImagenSettings.endpoint || 'https://generativelanguage.googleapis.com';
-    document.getElementById('google-imagen-aspect-ratio').value = googleImagenSettings.aspectRatio || '1:1';
-    if(document.getElementById('google-imagen-positive')) document.getElementById('google-imagen-positive').value = googleImagenSettings.positivePrompt || '';
-    if(document.getElementById('google-imagen-negative')) document.getElementById('google-imagen-negative').value = googleImagenSettings.negativePrompt || '';
-    document.getElementById('google-imagen-details').style.display = googleImagenEnabled ? 'block' : 'none';
+    loadGoogleImagenSettings();
 
     // GPT 生图设置加载
     const openAIImageEnabled = localStorage.getItem('openai-image-enabled') === 'true';

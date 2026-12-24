@@ -1,0 +1,267 @@
+#member-settings-modal {
+  --member-editor-padding: clamp(16px, 5vw, 24px);
+  --member-editor-muted: #66666e;
+  --member-editor-hover: #f5f5f7;
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  box-sizing: border-box;
+  padding: max(14px, var(--safe-top)) max(14px, var(--safe-right))
+    max(14px, var(--safe-bottom), var(--keyboard-inset)) max(14px, var(--safe-left));
+  background-color: rgb(0 0 0 / 38%) !important;
+  color: var(--text-primary);
+  font-family: var(--user-font-family, inherit);
+  font-size: 16px;
+  line-height: 1.45;
+  color-scheme: light;
+}
+
+body:has(#phone-screen.dark-mode) #member-settings-modal {
+  --secondary-bg: #1c1c1e;
+  --border-color: #414144;
+  --text-primary: #f5f5f7;
+  --text-secondary: #b4b4ba;
+  --member-editor-muted: var(--text-secondary);
+  --member-editor-hover: #2c2c2e;
+  color-scheme: dark;
+}
+
+#member-settings-modal .modal-content {
+  width: min(100%, 440px);
+  max-height: 100%;
+  overflow: hidden;
+  border-radius: 20px;
+  background: var(--secondary-bg);
+  box-shadow: 0 16px 56px rgb(0 0 0 / 22%);
+}
+
+#member-settings-modal :is(.modal-header, .modal-footer) {
+  flex: none;
+  border-color: var(--border-color);
+}
+
+#member-settings-modal .modal-header {
+  padding: 15px var(--member-editor-padding);
+}
+
+#member-settings-title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+#member-settings-modal .modal-body {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-height: 0;
+  padding: 16px var(--member-editor-padding) 20px;
+  overscroll-behavior-y: contain;
+  scroll-padding-block: 10px;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-primary) 32%, transparent) transparent;
+}
+
+.member-editor-section,
+.member-editor-select {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.member-editor-section > :is(label, h3) {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#member-settings-modal :is(button, input, textarea, select) {
+  font-family: inherit;
+}
+
+.member-editor-field {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--secondary-bg);
+  color: inherit;
+  font: inherit;
+}
+
+textarea.member-editor-field {
+  resize: none;
+}
+
+.member-editor-field::placeholder {
+  color: var(--member-editor-muted);
+  opacity: 1;
+}
+
+.member-editor-select {
+  position: relative;
+}
+
+.member-editor-select select {
+  appearance: none;
+  padding-inline-end: 32px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.member-editor-select::after {
+  content: "";
+  position: absolute;
+  inset: 50% 14px auto auto;
+  width: 6px;
+  height: 6px;
+  border: solid var(--member-editor-muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+
+.member-editor-hint {
+  margin: 0;
+  color: var(--member-editor-muted);
+  font-size: 12px;
+}
+
+#member-time-zone-search-results {
+  margin: 0;
+  max-height: 144px;
+}
+
+#member-time-zone-search-results button {
+  color: inherit;
+}
+
+#member-time-zone-search-results button:is(:hover, [aria-pressed="true"]) {
+  background: var(--member-editor-hover);
+}
+
+.member-editor-network {
+  border-block: 1px solid var(--border-color);
+  padding-block: 3px;
+}
+
+#member-settings-modal .cn-entry {
+  padding: 8px 2px;
+  color: inherit;
+}
+
+#member-settings-modal .cn-entry-summary {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.member-editor-avatar,
+.member-editor-avatar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.member-editor-avatar img {
+  flex: none;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: var(--member-editor-hover);
+  object-fit: cover;
+}
+
+.member-editor-avatar-actions {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#member-settings-modal .member-editor-button {
+  appearance: none;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--secondary-bg);
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#member-settings-modal .modal-footer {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px var(--member-editor-padding) !important;
+  background: var(--secondary-bg) !important;
+}
+
+#member-settings-modal .modal-footer button {
+  width: 100%;
+  padding: 8px !important;
+}
+
+#member-settings-modal #save-member-settings-btn {
+  border-color: transparent;
+  background: var(--text-primary);
+  color: var(--secondary-bg);
+}
+
+#member-settings-modal :is(.member-editor-button, .cn-entry):is(:hover, :active) {
+  background: var(--member-editor-hover);
+}
+
+#member-settings-modal #save-member-settings-btn:is(:hover, :active) {
+  filter: brightness(.92);
+}
+
+#member-settings-modal :is(button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+#member-mcp-permission-editor :is(.settings-item, .settings-item-block) {
+  gap: 8px;
+  padding: 8px 0 !important;
+  border-color: var(--border-color) !important;
+  background: transparent;
+}
+
+#member-mcp-permission-editor :is(.settings-item, .settings-item-block) label {
+  color: inherit !important;
+  font-size: 14px !important;
+}
+
+#member-mcp-permission-editor .settings-desc {
+  margin: 3px 0 0;
+  color: var(--member-editor-muted);
+}
+
+#member-mcp-permission-editor [data-mcp-permission-mode] {
+  appearance: auto !important;
+  width: auto;
+  min-width: 0;
+  min-height: 36px;
+  padding-inline: 6px !important;
+  color: inherit !important;
+  font-size: 14px !important;
+  cursor: pointer;
+}
+
+#member-mcp-permission-editor [data-mcp-permission-max] {
+  background: var(--member-editor-hover) !important;
+  color: inherit !important;
+}
+
+#member-mcp-permission-editor .mcp-permission-connection-title-wrap strong {
+  overflow-wrap: anywhere;
+}

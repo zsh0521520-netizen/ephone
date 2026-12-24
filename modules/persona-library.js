@@ -34,6 +34,8 @@
   }
 
   function renderPersonaLibrary() {
+    document.getElementById('select-all-persona-btn').disabled = state.personaPresets.length === 0;
+    document.getElementById('delete-selected-persona-btn').disabled = selectedPresetIds.size === 0;
     const grid = document.getElementById('persona-library-grid');
     grid.innerHTML = '';
     if (state.personaPresets.length === 0) {
@@ -78,8 +80,8 @@
     document.getElementById('add-persona-preset-btn').style.display = 'none';
     document.getElementById('manage-persona-preset-btn').style.display = 'none';
     document.getElementById('import-tavern-persona-btn').style.display = 'none';
-    document.getElementById('close-persona-library-btn').style.display = 'none';
-    document.getElementById('persona-manage-actions').style.display = 'flex';
+    document.getElementById('close-persona-library-btn').hidden = true;
+    document.getElementById('persona-manage-actions').hidden = false;
     renderPersonaLibrary();
   }
 
@@ -89,8 +91,8 @@
     document.getElementById('add-persona-preset-btn').style.display = 'block';
     document.getElementById('manage-persona-preset-btn').style.display = 'block';
     document.getElementById('import-tavern-persona-btn').style.display = 'block';
-    document.getElementById('close-persona-library-btn').style.display = 'block';
-    document.getElementById('persona-manage-actions').style.display = 'none';
+    document.getElementById('close-persona-library-btn').hidden = false;
+    document.getElementById('persona-manage-actions').hidden = true;
     renderPersonaLibrary();
   }
 

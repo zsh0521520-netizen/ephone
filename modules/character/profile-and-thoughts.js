@@ -43,7 +43,7 @@
     });
   }
 
-  function applyCustomThoughtsUI(force = false) {
+  function applyCustomThoughtsUI(force = false, chat = state.chats[state.activeChatId]) {
     const modal = getThoughtsModal();
     const modalContent = modal?.querySelector('.character-profile-content');
     if (!modalContent) return null;
@@ -51,7 +51,7 @@
     const uiEnabled = !!state.globalSettings.customThoughtsUIEnabled;
     const mode = uiEnabled && state.globalSettings.customThoughtsHTML ? 'custom' : 'default';
     const html = mode === 'custom'
-      ? state.globalSettings.customThoughtsHTML
+      ? window.renderAppearanceHtml(state.globalSettings.customThoughtsHTML, chat)
       : (typeof getDefaultThoughtsHTML === 'function' ? getDefaultThoughtsHTML() : '');
     const currentDefaultMarkupIsUsable = mode === 'default'
       && getThoughtsElement('profile-heartfelt-voice')
@@ -77,7 +77,7 @@
       styleEl.id = 'custom-thoughts-style';
       document.head.appendChild(styleEl);
     }
-    const css = mode === 'custom' ? (state.globalSettings.customThoughtsCSS || '') : '';
+    const css = mode === 'custom' ? window.replaceAppearanceVariables(state.globalSettings.customThoughtsCSS, chat, 'css') : '';
     if (appliedThoughtsCSS !== css || styleEl.textContent !== css) {
       styleEl.textContent = css;
       appliedThoughtsCSS = css;
@@ -209,11 +209,10 @@
     state.chats[chatId] = chat;
 
     // 添加系统提示消息
-    const myNickname = chat.settings.myNickname || '我';
     const statusUpdateMessage = {
       role: 'system',
       type: 'pat_message',
-      content: `[${myNickname}的状态已更新为: ${statusText}]`,
+      content: `[${window.RemarkNames.participantNames(chat).user}更新了状态：${statusText}]`,
       timestamp: Date.now()
     };
 
@@ -271,26 +270,13 @@
     chat.randomJottings = newRandomJottings.trim();
 
 
-    if (!Array.isArray(chat.thoughtsHistory)) {
-      chat.thoughtsHistory = [];
-    }
-
-    if (chat.thoughtsHistory.length > 0) {
-
-      const lastThought = chat.thoughtsHistory[chat.thoughtsHistory.length - 1];
-
+    const lastThought = getActiveThoughtHistory(chat).at(-1);
+    if (lastThought) {
       lastThought.heartfeltVoice = chat.heartfeltVoice;
       lastThought.randomJottings = chat.randomJottings;
-      // 保留 customThoughts
-      lastThought.timestamp = Date.now();
+      lastThought.timestamp = nextThoughtTimestamp(chat);
     } else {
-
-      chat.thoughtsHistory.push({
-        heartfeltVoice: chat.heartfeltVoice,
-        randomJottings: chat.randomJottings,
-        customThoughts: chat.customThoughts ? JSON.parse(JSON.stringify(chat.customThoughts)) : {},
-        timestamp: Date.now()
-      });
+      appendThoughtSnapshot(chat);
     }
 
 
@@ -311,7 +297,7 @@
     const requestId = ++thoughtsOpenRequestId;
     thoughtsHistoryRequestId++;
     thoughtsModalTrigger = document.activeElement;
-    applyCustomThoughtsUI();
+    applyCustomThoughtsUI(false, chat);
     hideThoughtsHistory();
 
     const heartfeltVoiceEl = getThoughtsElement('profile-heartfelt-voice');
@@ -491,41 +477,17 @@
       if (!chat || !chat.thoughtsHistory) return;
 
       const idsToDelete = [...selectedThoughts];
-      // 判断是否包含最新的一条心声
-      let includesLatest = false;
-      if (chat.thoughtsHistory.length > 0) {
-        const latestTimestamp = chat.thoughtsHistory[chat.thoughtsHistory.length - 1].timestamp;
-        includesLatest = idsToDelete.includes(latestTimestamp);
-      }
+      const includesLatest = idsToDelete.includes(getActiveThoughtHistory(chat).at(-1)?.timestamp);
 
       chat.thoughtsHistory = chat.thoughtsHistory.filter(thought => !idsToDelete.includes(thought.timestamp));
 
       // 如果删除了最新的心声，需要回退当前心声状态
       if (includesLatest) {
-        if (chat.thoughtsHistory.length > 0) {
-          const newLatestThought = chat.thoughtsHistory[chat.thoughtsHistory.length - 1];
-          chat.heartfeltVoice = newLatestThought.heartfeltVoice;
-          chat.randomJottings = newLatestThought.randomJottings;
-          chat.customThoughts = newLatestThought.customThoughts ? JSON.parse(JSON.stringify(newLatestThought.customThoughts)) : {};
-
-          const heartfeltVoiceEl = getThoughtsElement('profile-heartfelt-voice');
-          const randomJottingsEl = getThoughtsElement('profile-random-jottings');
-          if (heartfeltVoiceEl) heartfeltVoiceEl.textContent = chat.heartfeltVoice;
-          if (randomJottingsEl) randomJottingsEl.textContent = chat.randomJottings;
-
-          console.log("批量删除包含了最新心声，当前心声已回滚至上一条。");
-        } else {
-          chat.heartfeltVoice = '...';
-          chat.randomJottings = '...';
-          chat.customThoughts = {};
-
-          const heartfeltVoiceEl = getThoughtsElement('profile-heartfelt-voice');
-          const randomJottingsEl = getThoughtsElement('profile-random-jottings');
-          if (heartfeltVoiceEl) heartfeltVoiceEl.textContent = chat.heartfeltVoice;
-          if (randomJottingsEl) randomJottingsEl.textContent = chat.randomJottings;
-
-          console.log("所有心声记录均已被删除，当前心声已重置。");
-        }
+        setCurrentThought(chat, getActiveThoughtHistory(chat).at(-1));
+        const heartfeltVoiceEl = getThoughtsElement('profile-heartfelt-voice');
+        const randomJottingsEl = getThoughtsElement('profile-random-jottings');
+        if (heartfeltVoiceEl) heartfeltVoiceEl.textContent = chat.heartfeltVoice;
+        if (randomJottingsEl) randomJottingsEl.textContent = chat.randomJottings;
       }
 
       await db.chats.put(chat);

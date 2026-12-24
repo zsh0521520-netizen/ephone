@@ -23,6 +23,11 @@ function getCoupleSpaceApiConfig() {
   }
 }
 
+function coupleScheduleNow(lastKey) {
+  const id = Object.keys(window.state?.chats || {}).filter(key=>lastKey.endsWith("_"+key)).sort((a,b)=>b.length-a.length)[0];
+  return window.StoryTime?.now(id) || new Date();
+}
+
 function getCoupleSpaceLocalDateKey(date = new Date()) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -87,7 +92,7 @@ function saveCoupleSpaceSettingsWithSchedule(data, settingsPrefix, lastKeys, sch
 }
 
 function runCoupleSpaceOncePerDay(lastKey, callback) {
-  const todayStr = getCoupleSpaceLocalDateKey();
+  const todayStr = getCoupleSpaceLocalDateKey(coupleScheduleNow(lastKey));
   if (localStorage.getItem(lastKey) === todayStr || coupleSpaceRunsInFlight.has(lastKey)) {
     return Promise.resolve(false);
   }
@@ -186,7 +191,7 @@ function sendOrSaveCoupleSpaceData(charId, msgObj, storageKey, itemToSave) {
 // 通用定时补执行工具：检查今天是否已过设定时间但还没执行过，如果是则立即补执行
 function checkAndRunMissed(timeStr, lastKey, callback) {
   try {
-    const now = new Date();
+    const now = coupleScheduleNow(lastKey);
     const [h, m] = timeStr.split(':').map(Number);
     if (!Number.isInteger(h) || !Number.isInteger(m)) return Promise.resolve(false);
     const todayStr = getCoupleSpaceLocalDateKey(now);
@@ -220,7 +225,7 @@ function triggerCoupleSpaceAiDecide(charId, source) {
     { settingsKey: 'coupleFinanceSettings_', lastKey: 'coupleFinanceAutoLast_', chatProb: 'aiDecideChatProb', bgProb: 'aiDecideBgProb', trigger: triggerAutoFinancePost },
   ];
 
-  const todayStr = getCoupleSpaceLocalDateKey();
+  const todayStr = getCoupleSpaceLocalDateKey(window.StoryTime?.now(charId));
 
   featureConfigs.forEach(cfg => {
     try {
@@ -404,7 +409,7 @@ function confirmCoupleSpace(charId) {
   spaces.push({
     charId: charId,
     charName: chat ? chat.name : '',
-    createdAt: Date.now()
+    createdAt: +(window.StoryTime?.now(charId) || new Date()), realDates:{createdAt:Date.now()}
   });
   saveCoupleSpaces(spaces);
   setupAllCoupleSpaceAutoTimers();
@@ -473,12 +478,11 @@ async function unbindCoupleSpace(charId) {
   // 检查是否开启了基本感知
   const chat = state.chats[charId];
   if (chat && chat.settings.enableCoupleSpacePrompt) {
-    const myNickname = chat.settings.myNickname || '我';
-    const charName = chat.name || '';
+    const { user, character } = window.RemarkNames.participantNames(chat);
     const unbindMsg = {
       role: 'system',
       type: 'system_notification',
-      content: `[系统提示："${myNickname}"刚刚解除了与"${charName}"的情侣空间绑定。]`,
+      content: `[系统提示：${user}刚刚解除了${character ? `与${character}的` : ''}情侣空间绑定。]`,
       isHidden: true,
       timestamp: Date.now()
     };
@@ -521,7 +525,7 @@ function enterCoupleSpace(charId) {
       charAvatar: charAvatar,
       userName: userNickname,
       userAvatar: userAvatar,
-      createdAt: space ? space.createdAt : Date.now(),
+      createdAt: space ? space.createdAt : +(window.StoryTime?.now(charId) || new Date()),
       syncData: syncData
     }, '*');
   };

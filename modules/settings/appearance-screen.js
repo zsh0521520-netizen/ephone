@@ -1,10 +1,12 @@
 // ========== 壁纸/外观屏幕渲染 ==========
 
   async function renderWallpaperScreen(forcePresetId = null) {
+    window.renderInterfaceZoomSettings?.();
     console.log('[声音预设DEBUG] renderWallpaperScreen 被调用');
     loadCssPresetsDropdown();
     // 这里传入 forcePresetId
     loadAppearancePresetsDropdown(forcePresetId);
+    document.getElementById('memory-dialog-style-switch').checked = state.globalSettings.memoryDialogStyle === true;
 
     const ephonePreview = document.getElementById('wallpaper-preview');
 
@@ -101,6 +103,7 @@
 
     renderButtonOrderEditor();
     initializeButtonOrderEditor();
+    applyButtonOrder();
 
     // 加载系统通知设置
     loadSystemNotificationSettings();
@@ -118,7 +121,7 @@
     } else {
 
       homeScreen.style.backgroundImage = 'none';
-      homeScreen.style.backgroundColor = '#ffffff';
+      homeScreen.style.backgroundColor = 'var(--home-page-bg, #ffffff)';
     }
   }
 

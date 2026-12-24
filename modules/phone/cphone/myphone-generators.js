@@ -12,7 +12,7 @@
     const userDisplayNameForAI = (state.qzoneSettings.nickname === '{{user}}' || !state.qzoneSettings.nickname) ? '用户' : state.qzoneSettings.nickname;
 
     // 获取与该角色的对话历史，了解用户特征
-    const maxMemory = chat.settings.maxMemory || 10;
+    const maxMemory = window.ShortTermMemory?.effectiveLimit(chat) ?? (parseInt(chat.settings.maxMemory) || 10);
     const recentHistory = chat.history.slice(-maxMemory).map(msg =>
       `${msg.role === 'user' ? userDisplayNameForAI : chat.name}: ${String(msg.content).substring(0, 50)}...`
     ).join('\n');
@@ -49,15 +49,17 @@ ${recentHistory}
       let reqBody = {
           model: model,
           messages: messagesForApi,
-          temperature: 0.8
+          temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.8
       };
       if (state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined) reqBody.top_p = state.globalSettings.apiTopP;
       if (state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens > 0) reqBody.max_tokens = state.globalSettings.apiMaxTokens;
       if (state.globalSettings.apiPresencePenaltyEnabled && state.globalSettings.apiPresencePenalty !== undefined) reqBody.presence_penalty = state.globalSettings.apiPresencePenalty;
       if (state.globalSettings.apiFrequencyPenaltyEnabled && state.globalSettings.apiFrequencyPenalty !== undefined) reqBody.frequency_penalty = state.globalSettings.apiFrequencyPenalty;
+      const apiTrace = globalThis.ApiCallInspector?.step(null, "生成我的QQ 聊天记录", { chat, path: '我的手机 → QQ 聊天记录' });
       const response = isGemini ?
-        await fetch(geminiConfig.url, geminiConfig.data) :
+        await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
         await fetch(`${proxyUrl}/v1/chat/completions`, {
+          apiTrace,
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -100,7 +102,7 @@ ${recentHistory}
 
     const userDisplayNameForAI = (state.qzoneSettings.nickname === '{{user}}' || !state.qzoneSettings.nickname) ? '用户' : state.qzoneSettings.nickname;
 
-    const maxMemory = chat.settings.maxMemory || 10;
+    const maxMemory = window.ShortTermMemory?.effectiveLimit(chat) ?? (parseInt(chat.settings.maxMemory) || 10);
     const recentHistory = chat.history.slice(-maxMemory).map(msg =>
       `${msg.role === 'user' ? userDisplayNameForAI : chat.name}: ${String(msg.content).substring(0, 50)}...`
     ).join('\n');
@@ -129,15 +131,17 @@ ${recentHistory}
         let reqBody = {
             model: model,
             messages: messagesForApi,
-            temperature: 0.8
+            temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.8
         };
         if (state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined) reqBody.top_p = state.globalSettings.apiTopP;
         if (state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens > 0) reqBody.max_tokens = state.globalSettings.apiMaxTokens;
         if (state.globalSettings.apiPresencePenaltyEnabled && state.globalSettings.apiPresencePenalty !== undefined) reqBody.presence_penalty = state.globalSettings.apiPresencePenalty;
         if (state.globalSettings.apiFrequencyPenaltyEnabled && state.globalSettings.apiFrequencyPenalty !== undefined) reqBody.frequency_penalty = state.globalSettings.apiFrequencyPenalty;
+        const apiTrace = globalThis.ApiCallInspector?.step(null, "生成我的相册", { chat, path: '我的手机 → 相册' });
         const response = isGemini ?
-          await fetch(geminiConfig.url, geminiConfig.data) :
+          await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
           await fetch(`${proxyUrl}/v1/chat/completions`, {
+            apiTrace,
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -180,7 +184,7 @@ ${recentHistory}
 
     const userDisplayNameForAI = (state.qzoneSettings.nickname === '{{user}}' || !state.qzoneSettings.nickname) ? '用户' : state.qzoneSettings.nickname;
 
-    const maxMemory = chat.settings.maxMemory || 10;
+    const maxMemory = window.ShortTermMemory?.effectiveLimit(chat) ?? (parseInt(chat.settings.maxMemory) || 10);
     const recentHistory = chat.history.slice(-maxMemory).map(msg =>
       `${msg.role === 'user' ? userDisplayNameForAI : chat.name}: ${String(msg.content).substring(0, 50)}...`
     ).join('\n');
@@ -213,15 +217,17 @@ ${recentHistory}
         let reqBody = {
             model: model,
             messages: messagesForApi,
-            temperature: 0.8
+            temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.8
         };
         if (state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined) reqBody.top_p = state.globalSettings.apiTopP;
         if (state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens > 0) reqBody.max_tokens = state.globalSettings.apiMaxTokens;
         if (state.globalSettings.apiPresencePenaltyEnabled && state.globalSettings.apiPresencePenalty !== undefined) reqBody.presence_penalty = state.globalSettings.apiPresencePenalty;
         if (state.globalSettings.apiFrequencyPenaltyEnabled && state.globalSettings.apiFrequencyPenalty !== undefined) reqBody.frequency_penalty = state.globalSettings.apiFrequencyPenalty;
+        const apiTrace = globalThis.ApiCallInspector?.step(null, "生成我的浏览记录", { chat, path: '我的手机 → 浏览记录' });
         const response = isGemini ?
-          await fetch(geminiConfig.url, geminiConfig.data) :
+          await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
           await fetch(`${proxyUrl}/v1/chat/completions`, {
+            apiTrace,
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -264,7 +270,7 @@ ${recentHistory}
 
     const userDisplayNameForAI = (state.qzoneSettings.nickname === '{{user}}' || !state.qzoneSettings.nickname) ? '用户' : state.qzoneSettings.nickname;
 
-    const maxMemory = chat.settings.maxMemory || 10;
+    const maxMemory = window.ShortTermMemory?.effectiveLimit(chat) ?? (parseInt(chat.settings.maxMemory) || 10);
     const recentHistory = chat.history.slice(-maxMemory).map(msg =>
       `${msg.role === 'user' ? userDisplayNameForAI : chat.name}: ${String(msg.content).substring(0, 50)}...`
     ).join('\n');
@@ -298,15 +304,17 @@ ${recentHistory}
         let reqBody = {
             model: model,
             messages: messagesForApi,
-            temperature: 0.8
+            temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.8
         };
         if (state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined) reqBody.top_p = state.globalSettings.apiTopP;
         if (state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens > 0) reqBody.max_tokens = state.globalSettings.apiMaxTokens;
         if (state.globalSettings.apiPresencePenaltyEnabled && state.globalSettings.apiPresencePenalty !== undefined) reqBody.presence_penalty = state.globalSettings.apiPresencePenalty;
         if (state.globalSettings.apiFrequencyPenaltyEnabled && state.globalSettings.apiFrequencyPenalty !== undefined) reqBody.frequency_penalty = state.globalSettings.apiFrequencyPenalty;
+        const apiTrace = globalThis.ApiCallInspector?.step(null, "生成我的购物记录", { chat, path: '我的手机 → 购物记录' });
         const response = isGemini ?
-          await fetch(geminiConfig.url, geminiConfig.data) :
+          await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
           await fetch(`${proxyUrl}/v1/chat/completions`, {
+            apiTrace,
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -349,7 +357,7 @@ ${recentHistory}
 
     const userDisplayNameForAI = (state.qzoneSettings.nickname === '{{user}}' || !state.qzoneSettings.nickname) ? '用户' : state.qzoneSettings.nickname;
 
-    const maxMemory = chat.settings.maxMemory || 10;
+    const maxMemory = window.ShortTermMemory?.effectiveLimit(chat) ?? (parseInt(chat.settings.maxMemory) || 10);
     const recentHistory = chat.history.slice(-maxMemory).map(msg =>
       `${msg.role === 'user' ? userDisplayNameForAI : chat.name}: ${String(msg.content).substring(0, 50)}...`
     ).join('\n');
@@ -382,15 +390,17 @@ ${recentHistory}
         let reqBody = {
             model: model,
             messages: messagesForApi,
-            temperature: 0.8
+            temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.8
         };
         if (state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined) reqBody.top_p = state.globalSettings.apiTopP;
         if (state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens > 0) reqBody.max_tokens = state.globalSettings.apiMaxTokens;
         if (state.globalSettings.apiPresencePenaltyEnabled && state.globalSettings.apiPresencePenalty !== undefined) reqBody.presence_penalty = state.globalSettings.apiPresencePenalty;
         if (state.globalSettings.apiFrequencyPenaltyEnabled && state.globalSettings.apiFrequencyPenalty !== undefined) reqBody.frequency_penalty = state.globalSettings.apiFrequencyPenalty;
+        const apiTrace = globalThis.ApiCallInspector?.step(null, "生成我的备忘录", { chat, path: '我的手机 → 备忘录' });
         const response = isGemini ?
-          await fetch(geminiConfig.url, geminiConfig.data) :
+          await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
           await fetch(`${proxyUrl}/v1/chat/completions`, {
+            apiTrace,
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -433,7 +443,7 @@ ${recentHistory}
 
     const userDisplayNameForAI = (state.qzoneSettings.nickname === '{{user}}' || !state.qzoneSettings.nickname) ? '用户' : state.qzoneSettings.nickname;
 
-    const maxMemory = chat.settings.maxMemory || 10;
+    const maxMemory = window.ShortTermMemory?.effectiveLimit(chat) ?? (parseInt(chat.settings.maxMemory) || 10);
     const recentHistory = chat.history.slice(-maxMemory).map(msg =>
       `${msg.role === 'user' ? userDisplayNameForAI : chat.name}: ${String(msg.content).substring(0, 50)}...`
     ).join('\n');
@@ -466,15 +476,17 @@ ${recentHistory}
         let reqBody = {
             model: model,
             messages: messagesForApi,
-            temperature: 0.8
+            temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.8
         };
         if (state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined) reqBody.top_p = state.globalSettings.apiTopP;
         if (state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens > 0) reqBody.max_tokens = state.globalSettings.apiMaxTokens;
         if (state.globalSettings.apiPresencePenaltyEnabled && state.globalSettings.apiPresencePenalty !== undefined) reqBody.presence_penalty = state.globalSettings.apiPresencePenalty;
         if (state.globalSettings.apiFrequencyPenaltyEnabled && state.globalSettings.apiFrequencyPenalty !== undefined) reqBody.frequency_penalty = state.globalSettings.apiFrequencyPenalty;
+        const apiTrace = globalThis.ApiCallInspector?.step(null, "生成我的日记", { chat, path: '我的手机 → 日记' });
         const response = isGemini ?
-          await fetch(geminiConfig.url, geminiConfig.data) :
+          await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
           await fetch(`${proxyUrl}/v1/chat/completions`, {
+            apiTrace,
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -517,7 +529,7 @@ ${recentHistory}
 
     const userDisplayNameForAI = (state.qzoneSettings.nickname === '{{user}}' || !state.qzoneSettings.nickname) ? '用户' : state.qzoneSettings.nickname;
 
-    const maxMemory = chat.settings.maxMemory || 10;
+    const maxMemory = window.ShortTermMemory?.effectiveLimit(chat) ?? (parseInt(chat.settings.maxMemory) || 10);
     const recentHistory = chat.history.slice(-maxMemory).map(msg =>
       `${msg.role === 'user' ? userDisplayNameForAI : chat.name}: ${String(msg.content).substring(0, 50)}...`
     ).join('\n');
@@ -550,15 +562,17 @@ ${recentHistory}
         let reqBody = {
             model: model,
             messages: messagesForApi,
-            temperature: 0.8
+            temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.8
         };
         if (state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined) reqBody.top_p = state.globalSettings.apiTopP;
         if (state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens > 0) reqBody.max_tokens = state.globalSettings.apiMaxTokens;
         if (state.globalSettings.apiPresencePenaltyEnabled && state.globalSettings.apiPresencePenalty !== undefined) reqBody.presence_penalty = state.globalSettings.apiPresencePenalty;
         if (state.globalSettings.apiFrequencyPenaltyEnabled && state.globalSettings.apiFrequencyPenalty !== undefined) reqBody.frequency_penalty = state.globalSettings.apiFrequencyPenalty;
+        const apiTrace = globalThis.ApiCallInspector?.step(null, "生成我的地图记录", { chat, path: '我的手机 → 地图记录' });
         const response = isGemini ?
-          await fetch(geminiConfig.url, geminiConfig.data) :
+          await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
           await fetch(`${proxyUrl}/v1/chat/completions`, {
+            apiTrace,
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -639,7 +653,7 @@ ${recentHistory}
 
     const userDisplayNameForAI = (state.qzoneSettings.nickname === '{{user}}' || !state.qzoneSettings.nickname) ? '用户' : state.qzoneSettings.nickname;
 
-    const maxMemory = chat.settings.maxMemory || 10;
+    const maxMemory = window.ShortTermMemory?.effectiveLimit(chat) ?? (parseInt(chat.settings.maxMemory) || 10);
     const recentHistory = chat.history.slice(-maxMemory).map(msg =>
       `${msg.role === 'user' ? userDisplayNameForAI : chat.name}: ${String(msg.content).substring(0, 50)}...`
     ).join('\n');
@@ -668,15 +682,17 @@ ${recentHistory}
         let reqBody = {
             model: model,
             messages: messagesForApi,
-            temperature: 0.8
+            temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.8
         };
         if (state.globalSettings.apiTopPEnabled && state.globalSettings.apiTopP !== undefined) reqBody.top_p = state.globalSettings.apiTopP;
         if (state.globalSettings.apiMaxTokensEnabled && state.globalSettings.apiMaxTokens > 0) reqBody.max_tokens = state.globalSettings.apiMaxTokens;
         if (state.globalSettings.apiPresencePenaltyEnabled && state.globalSettings.apiPresencePenalty !== undefined) reqBody.presence_penalty = state.globalSettings.apiPresencePenalty;
         if (state.globalSettings.apiFrequencyPenaltyEnabled && state.globalSettings.apiFrequencyPenalty !== undefined) reqBody.frequency_penalty = state.globalSettings.apiFrequencyPenalty;
+        const apiTrace = globalThis.ApiCallInspector?.step(null, "生成我的音乐记录", { chat, path: '我的手机 → 音乐记录' });
         const response = isGemini ?
-          await fetch(geminiConfig.url, geminiConfig.data) :
+          await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
           await fetch(`${proxyUrl}/v1/chat/completions`, {
+            apiTrace,
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',

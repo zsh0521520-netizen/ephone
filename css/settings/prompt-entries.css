@@ -79,6 +79,10 @@ body.prompt-entry-ui-ready .prompt-entry-backing-input {
   background: var(--card-bg, #fff);
 }
 
+.prompt-entry-card[hidden] {
+  display: none;
+}
+
 .prompt-entry-card.is-disabled {
   opacity: .58;
 }
@@ -261,6 +265,11 @@ body.prompt-entry-ui-ready .prompt-entry-backing-input {
   border-top: 1px solid var(--border-color, #e5e5ea);
 }
 
+.prompt-entry-dialog-footer button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
 .prompt-variable-modal {
   z-index: 10110;
 }
@@ -360,14 +369,6 @@ body.prompt-entry-ui-ready .prompt-entry-backing-input {
   margin-top: 3px;
   color: var(--text-secondary, #8e8e93);
   font-size: 10px;
-}
-
-.prompt-variable-item.is-unavailable {
-  border-color: rgba(255, 149, 0, .45);
-}
-
-.prompt-variable-item.is-unavailable code {
-  color: #b26a00;
 }
 
 .prompt-preview-output {

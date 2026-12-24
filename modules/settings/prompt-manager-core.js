@@ -28,6 +28,7 @@ class PromptManager {
 {{latestThoughtContext}}
 ## 2. 世界观法则 (World Book)
 {{worldBookContent}}
+{{characterNetworkContext}}
 
 ## 3. 你的长期记忆
 {{memoryContextForPrompt}}
@@ -193,6 +194,7 @@ class PromptManager {
 
 # 世界观
 {{worldBookContent}}
+{{characterNetworkContext}}
 
 # 长期记忆
 {{longTermMemoryContext}}
@@ -261,6 +263,7 @@ class PromptManager {
 # 上下文参考 (你必须阅读并遵守)
 {{longTermMemoryContext}}
 {{worldBookContent}}
+{{characterNetworkContext}}
 {{linkedMemoryContext}}
 - **这是你们最近的对话历史**:
 {{historySliceStr}}
@@ -287,6 +290,7 @@ class PromptManager {
 # 供你参考的信息
 {{timePerceptionContext}}
 你必须严格遵守{{worldBookContent}}
+{{characterNetworkContext}}
 # 长期记忆 (你必须严格遵守的事实)
 {{longTermMemoryContext}}
 

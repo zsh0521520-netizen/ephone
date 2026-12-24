@@ -8,10 +8,12 @@ window.handleExportLongTermMemory = handleExportLongTermMemory;
 async function checkAndTriggerAutoSummary(chatId) {
   const chat = state.chats[chatId];
   if (!chat || !chat.settings.enableAutoMemory) return;
+  if (window.GroupMemory?.independent(chat)) return window.GroupMemory.auto(chat);
 
   const memoryMode = chat.settings.memoryMode || 'diary';
 
   if (memoryMode === 'vector' && window.vectorMemoryManager) {
+    if (vectorHistoryClears.has(chat)) return;
     const vm = window.vectorMemoryManager.getVariableMemory(chat);
     if (vm.settings.autoExtractionBlocked || window.vectorMemoryManager._extractionLocks.get(chat) || ['running', 'failed', 'paused'].includes(vm.extractionTask?.status)) return;
     const lastIdx = vm.settings.lastExtractedMsgIndex !== undefined ? vm.settings.lastExtractedMsgIndex : -1;
@@ -52,12 +54,15 @@ async function checkAndTriggerAutoSummary(chatId) {
 }
 
 
-async function summarizeCallTranscript(chatId, transcriptText) {
+async function summarizeCallTranscript(chatId, transcriptText, apiOperation) {
   const chat = state.chats[chatId];
   if (!chat || !transcriptText) {
     throw new Error("基础数据不完整，无法开始总结。");
   }
 
+  if (window.GroupMemory?.independent(chat)) {
+    return window.GroupMemory.summarize(chat, { messages: [{ role: 'user', content: transcriptText, timestamp: Date.now() }] });
+  }
   const userNickname = chat.settings.myNickname || (state.qzoneSettings.nickname || '用户');
   const summaryWorldBook = state.worldBooks.find(wb => wb.name === '总结设定'); // 确保这个名字和你创建的世界书一致
   let summarySettingContext = '';
@@ -83,7 +88,7 @@ async function summarizeCallTranscript(chatId, transcriptText) {
 
 
 
-  const today = new Date().toLocaleDateString('zh-CN', {
+  const today = (window.StoryTime?.now(chat) || new Date()).toLocaleDateString('zh-CN', {
     year: 'numeric',
     month: 'long',
     day: 'numeric'
@@ -157,7 +162,7 @@ ${transcriptText}
     let timeHeader = '';
     let timeRule = '';
 
-    if (chat.settings.enableTimePerception) {
+    if (chat.settings.enableTimePerception || window.MemoryWorldTime?.clock(chat).enabled) {
       timeHeader = `
 # 当前时间
 - **今天是：${today}**`;
@@ -218,9 +223,11 @@ ${transcriptText}
       content: "请开始总结。"
     }]);
 
+    const apiTrace = globalThis.ApiCallInspector?.step(apiOperation, '总结通话记录', { path: apiOperation ? undefined : '记忆 → 聊天总结', chat });
     const response = isGemini ?
-      await fetch(geminiConfig.url, geminiConfig.data) :
+      await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
       await fetch(`${proxyUrl}/v1/chat/completions`, {
+        apiTrace,
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -235,7 +242,7 @@ ${transcriptText}
             role: 'user',
             content: "请开始总结。"
           }],
-          temperature: 0.7
+          temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.7
         })
       });
 
@@ -252,11 +259,14 @@ ${transcriptText}
     let rawContent = isGemini ? getGeminiResponseText(data) : data.choices[0].message.content;
     rawContent = rawContent.replace(/^```json\s*/, '').replace(/```$/, '').trim();
     const result = JSON.parse(rawContent);
+    if (window.GroupMemory?.independent(chat)) return;
+
 
     if (result.summary && result.summary.trim()) {
       const newMemoryEntry = {
         content: `(在那次${chat.isGroup ? '群聊' : ''}通话中，${result.summary.trim()})`,
         timestamp: Date.now(),
+        ...window.StoryTime?.stamp(targetMemoryChat),
         source: chat.isGroup ? 'group_call_summary' : 'call_summary'
       };
       if (!targetMemoryChat.longTermMemory) targetMemoryChat.longTermMemory = [];
@@ -314,27 +324,42 @@ function analyzeTextForSummary(text) {
 }
 
 
-function generateSummaryForTimeframe(chat, duration, unit) {
-  let timeAgo;
-  if (unit === 'hours') {
-    timeAgo = Date.now() - duration * 60 * 60 * 1000;
-  } else { // 'days'
-    timeAgo = Date.now() - duration * 24 * 60 * 60 * 1000;
-  }
+async function getIntelligentSummaryLines(chat, hours = [3, 6, 9, 24, 72, 168]) {
+  const now = +(window.StoryTime?.now(chat) || new Date());
+  const hourMs = 60 * 60 * 1000;
+  const earliest = now - Math.max(...hours) * hourMs;
+  const isEligible = message => message && !message.isHidden && !message.isExcluded &&
+    message.timestamp > (chat.intelligentSummaryResetAt || 0) && (window.StoryTime?.message(message) ?? message.timestamp) > earliest && (window.StoryTime?.message(message) ?? message.timestamp) <= now &&
+    !['thought_chain_block', 'mcp_activity', 'pending_group_reply'].includes(message.type);
+  const candidates = (chat.history || []).filter(isEligible).map(message => {
+    if (typeof message.content === 'string') return message;
+    if (message.type === 'offline_text') {
+      return { ...message, content: `${message.dialogue || ''} ${message.description || ''}` };
+    }
+    return { ...message, content: '' };
+  }).filter(message => message.content.trim());
+  if (candidates.length < 3) return [];
 
-  const messagesToSummarize = chat.history.filter(m => m.timestamp > timeAgo && !m.isHidden);
+  const filtered = await filterHistoryWithDoNotSendRules(candidates, chat.id);
+  // A reset or deletion can finish while the request rules are being applied.
+  const remaining = new Set((chat.history || []).filter(isEligible).map(message => message.timestamp));
+  const messages = filtered.filter(message => remaining.has(message.timestamp) && message.content.trim());
+  return hours.map(duration => summarizeIntelligentTimeframe(messages, now - duration * hourMs, duration));
+}
 
-  if (messagesToSummarize.length < 3) {
-    return "";
-  }
+async function buildIntelligentSummaryContext(chat) {
+  const lines = await getIntelligentSummaryLines(chat);
+  const hourly = lines.slice(0, 3).join('');
+  const daily = lines.slice(3).join('');
+  if (!hourly && !daily) return '';
+  const scope = chat.isGroup ? '群聊回顾' : '对话回顾';
+  return `\n# 智能总结 (基于不同时间维度的${scope})\n${hourly}${hourly ? '\n' : ''}${daily}`;
+}
 
-
-  const allText = messagesToSummarize.map(msg => {
-    if (typeof msg.content === 'string') return msg.content;
-    if (msg.type === 'voice_message') return msg.content;
-    if (msg.type === 'offline_text') return `${msg.dialogue || ''} ${msg.description || ''}`;
-    return '';
-  }).join(' ');
+function summarizeIntelligentTimeframe(messages, timeAgo, hours) {
+  const recent = messages.filter(message => (window.StoryTime?.message(message) ?? message.timestamp) > timeAgo);
+  if (recent.length < 3) return '';
+  const allText = recent.map(message => message.content).join(' ');
 
   const stopWords = new Set(['的', '是', '了', '在', '我', '你', '他', '她', '它', '我们', '你们', '他们', '这', '那', '一个', '也', '和', '与', '或', '但', '然而', '所以', '因此', '就', '都', '地', '得', '着', '过', '吧', '吗', '呢', '啊', '哦', '嗯']);
   const words = allText.match(/[\u4e00-\u9fa5]+|[a-zA-Z0-9]+/g) || [];
@@ -351,18 +376,9 @@ function generateSummaryForTimeframe(chat, duration, unit) {
   }
 
 
-  let title;
-  if (unit === 'hours') {
-    title = `最近${duration}小时核心议题`;
-  } else {
-    if (duration === 1) {
-      title = "本日核心议题";
-    } else {
-      title = `最近${duration}天核心议题`;
-    }
-  }
+  const period = hours === 24 ? '本日' : hours < 24 ? `最近${hours}小时` : `最近${hours / 24}天`;
 
-  return `\n- **${title}**: 关于 **${sortedKeywords.slice(0, 3).join('、 ')}**。`;
+  return `\n- **${period}核心议题**: 关于 **${sortedKeywords.slice(0, 3).join('、 ')}**。`;
 }
 
 
@@ -582,11 +598,11 @@ async function summarizeExistingLongTermMemory(chatId) {
 
   if (!confirmed) return;
 
-  const memoryContent = memoriesToRefine.map(mem => `- [保存时间：${new Date(mem.timestamp).toLocaleString('zh-CN')}；事件时间以正文为准] ${mem.content}`).join('\n');
+  const memoryContent = memoriesToRefine.map(mem => `- [保存时间：${new Date(mem.storyTime ?? mem.timestamp).toLocaleString('zh-CN')}；事件时间以正文为准] ${mem.content}`).join('\n');
   const userNickname = targetChatForRefine.settings.myNickname || (state.qzoneSettings.nickname || '用户');
 
 
-  const today = new Date().toLocaleDateString('zh-CN', {
+  const today = (window.StoryTime?.now(targetChatForRefine) || new Date()).toLocaleDateString('zh-CN', {
     year: 'numeric',
     month: 'long',
     day: 'numeric'
@@ -594,7 +610,7 @@ async function summarizeExistingLongTermMemory(chatId) {
   let timeHeader = '';
   let timeRule = '';
 
-  if (targetChatForRefine.settings.enableTimePerception) {
+  if (targetChatForRefine.settings.enableTimePerception || window.MemoryWorldTime?.clock(targetChatForRefine).enabled) {
     timeHeader = `
 # 当前时间
 - **今天是：${today}**`;
@@ -682,9 +698,11 @@ ${memoryContent}
       let isGemini = proxyUrl.includes('generativelanguage');
       let geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messagesPayload);
 
+      const apiTrace = globalThis.ApiCallInspector?.step(null, "重新整理已有长期记忆", { path: "记忆 → 聊天总结", chat: targetChatForRefine, objects: globalThis.ApiCallInspector?.messageRange(memoriesToRefine) });
       const response = isGemini ?
-        await fetch(geminiConfig.url, geminiConfig.data) :
+        await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) :
         await fetch(`${proxyUrl}/v1/chat/completions`, {
+          apiTrace,
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -696,7 +714,7 @@ ${memoryContent}
               role: 'system',
               content: systemPrompt
             }, ...messagesPayload],
-            temperature: 0.7,
+            temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.7,
           })
         });
 
@@ -792,6 +810,7 @@ ${memoryContent}
     const newMemoryEntry = {
       content: finalSummary,
       timestamp: Date.now(),
+      ...window.StoryTime?.stamp(targetChatForRefine),
       source: 'refined',
       originalMemories: memoriesToRefine
     };
@@ -819,6 +838,7 @@ ${memoryContent}
 async function triggerAutoSummary(chatId, force = false, customRange = null) {
   const chat = state.chats[chatId];
   if (!chat) return;
+  if (window.GroupMemory?.independent(chat)) return force || customRange ? window.GroupMemory.summarize(chat, { range: customRange }) : window.GroupMemory.auto(chat);
 
   const lastSummaryTimestamp = chat.lastMemorySummaryTimestamp || 0;
   let messagesToSummarize;
@@ -857,7 +877,7 @@ async function triggerAutoSummary(chatId, force = false, customRange = null) {
     hour: '2-digit', minute: '2-digit', hour12: false
   });
 
-  const timeRangeStr = `${formatDateTime(startMsg.timestamp)} 至 ${formatDateTime(endMsg.timestamp)}`;
+  const timeRangeStr = `${formatDateTime(window.StoryTime?.message(startMsg) ?? startMsg.timestamp)} 至 ${formatDateTime(window.StoryTime?.message(endMsg) ?? endMsg.timestamp)}`;
   const formattedHistory = messagesToSummarize.map(msg => {
     const remarkEvent = window.RemarkNames.formatMemoryEvent(msg, chat);
     if (remarkEvent) return remarkEvent;
@@ -915,8 +935,8 @@ async function triggerAutoSummary(chatId, force = false, customRange = null) {
       contentToSummarize = `[${msg.type || '复杂消息'}]`;
     }
 
-    const msgTime = (chat.settings.enableTimePerception || window.normalMemoryManager?.settings(chat).interpretation)
-      ? formatDateTime(msg.timestamp)
+    const msgTime = (msg.memoryClock?.timeSource === "world" || window.MemoryWorldTime?.clock(chat).enabled || chat.settings.enableTimePerception || window.normalMemoryManager?.settings(chat).interpretation)
+      ? formatDateTime(window.StoryTime?.message(msg) ?? msg.timestamp)
       : new Date(msg.timestamp).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
     return `[${msgTime}] ${sender}: ${prefix}${contentToSummarize}`;
 
@@ -945,7 +965,7 @@ async function triggerAutoSummary(chatId, force = false, customRange = null) {
     let timeHeader = '';
     let timeRule = '';
 
-    if (chat.settings.enableTimePerception) {
+    if (chat.settings.enableTimePerception || window.MemoryWorldTime?.clock(chat).enabled) {
       timeHeader = `
 # 对话发生时间
 - **${timeRangeStr}**`;
@@ -980,7 +1000,7 @@ ${chat.members.map(m => `- ${m.groupNickname} (本名: ${m.originalName})`).join
   } else {
 
 
-    const today = new Date().toLocaleDateString('zh-CN', {
+    const today = (window.StoryTime?.now(chat) || new Date()).toLocaleDateString('zh-CN', {
       year: 'numeric',
       month: 'long',
       day: 'numeric'
@@ -988,7 +1008,7 @@ ${chat.members.map(m => `- ${m.groupNickname} (本名: ${m.originalName})`).join
     let timeHeader = '';
     let timeRule = '';
 
-    if (chat.settings.enableTimePerception) {
+    if (chat.settings.enableTimePerception || window.MemoryWorldTime?.clock(chat).enabled) {
       timeHeader = `
 # 对话时间范围
 - **${timeRangeStr}**`;
@@ -1049,7 +1069,9 @@ ${formattedHistory}
       role: 'user',
       content: "请开始总结。"
     }]);
-    const response = isGemini ? await fetch(geminiConfig.url, geminiConfig.data) : await fetch(`${proxyUrl}/v1/chat/completions`, {
+    const apiTrace = globalThis.ApiCallInspector?.step(null, customRange ? '总结指定范围的对话' : force ? '手动总结对话' : '自动总结对话', { path: "记忆 → 聊天总结", chat, trigger: force || customRange ? '手动操作' : '达到自动总结条件', objects: globalThis.ApiCallInspector?.messageRange(messagesToSummarize) });
+    const response = isGemini ? await fetch(geminiConfig.url, { ...geminiConfig.data, apiTrace }) : await fetch(`${proxyUrl}/v1/chat/completions`, {
+      apiTrace,
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1064,7 +1086,7 @@ ${formattedHistory}
           role: 'user',
           content: "请开始总结。"
         }],
-        temperature: 0.7
+        temperature: state.globalSettings?.apiTemperatureEnabled === false ? undefined : 0.7
       })
     });
 
@@ -1073,6 +1095,8 @@ ${formattedHistory}
     let rawContent = isGemini ? getGeminiResponseText(data) : data.choices[0].message.content;
     rawContent = rawContent.replace(/^```json\s*/, '').replace(/```$/, '').trim();
     const result = JSON.parse(rawContent);
+    if (window.GroupMemory?.independent(chat)) return; // Shared request started before switching modes.
+
 
     if (chat.isGroup) {
       if (result.summaries && typeof result.summaries === 'object') {
@@ -1085,6 +1109,7 @@ ${formattedHistory}
               const newMemoryEntry = {
                 content: summaryText.trim(),
                 timestamp: Date.now(),
+                ...window.StoryTime?.stamp(memberChat),
                 source: `group_summary_from_${chat.name}`
               };
               if (!memberChat.longTermMemory) memberChat.longTermMemory = [];
@@ -1109,6 +1134,7 @@ ${formattedHistory}
         const newMemoryEntry = {
           content: result.summary.trim(),
           timestamp: Date.now(),
+          ...window.StoryTime?.stamp(chat),
           source: 'auto'
         };
         if (!chat.longTermMemory) chat.longTermMemory = [];

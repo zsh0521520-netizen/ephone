@@ -1,0 +1,268 @@
+.shopping-form-modal {
+    --shopping-surface: #fff;
+    --shopping-text: var(--text-primary);
+    --shopping-muted: #636366;
+    --shopping-line: #dedee3;
+    --shopping-hover: #f3f3f5;
+    --shopping-error: #b42318;
+    --shopping-padding: clamp(16px, 5vw, 24px);
+    --shopping-primary: color-mix(in srgb, var(--accent-color) 83%, #000);
+    box-sizing: border-box;
+    padding: max(14px, var(--safe-top)) max(14px, var(--safe-right))
+        max(14px, var(--safe-bottom)) max(14px, var(--safe-left));
+    background-color: rgb(0 0 0 / 36%) !important;
+    color: var(--shopping-text);
+    z-index: 130;
+}
+
+#phone-screen.dark-mode .shopping-form-modal {
+    --shopping-surface: #1c1c1e;
+    --shopping-text: #f5f5f7;
+    --shopping-muted: #aeaeb2;
+    --shopping-line: #48484a;
+    --shopping-hover: #2c2c2e;
+    --shopping-error: #ff8c85;
+    color-scheme: dark;
+}
+
+#product-category-manager-modal {
+    z-index: 131;
+}
+
+.shopping-form-modal .modal-content {
+    width: min(100%, 460px);
+    max-height: 100%;
+    border-radius: 20px;
+    overflow: hidden;
+    background: var(--shopping-surface);
+    box-shadow: 0 16px 54px rgb(0 0 0 / 22%);
+}
+
+.shopping-form-modal .modal-header,
+.shopping-form-modal .modal-footer {
+    flex: 0 0 auto;
+    padding: 14px var(--shopping-padding) !important;
+    border-color: var(--shopping-line);
+    background: var(--shopping-surface) !important;
+}
+
+.shopping-form-modal .modal-header h2 {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 650;
+    line-height: 1.35;
+}
+
+.shopping-form-modal .modal-header h2:focus {
+    outline: none;
+}
+
+.shopping-form-modal .modal-body {
+    min-height: 0;
+    padding: 16px var(--shopping-padding) 20px;
+    overscroll-behavior-y: contain;
+    scroll-padding-block: 12px;
+}
+
+.shopping-form-modal .modal-footer {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 10px;
+}
+
+.shopping-form-modal .form-group {
+    min-width: 0;
+    margin: 0 0 14px;
+}
+
+.shopping-form-modal .form-group label,
+.shopping-form-label {
+    display: block;
+    margin: 0 0 6px;
+    color: var(--shopping-text);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.shopping-form-modal :is(input:not([type="file"]), select, textarea) {
+    min-width: 0;
+    min-height: 44px;
+    padding: 9px 11px;
+    border: 1px solid var(--shopping-line);
+    border-radius: 10px;
+    background: var(--shopping-surface);
+    color: var(--shopping-text);
+    font: inherit;
+    font-size: 16px;
+    line-height: 1.4;
+}
+
+.shopping-form-modal textarea {
+    display: block;
+    min-height: 76px;
+}
+
+.shopping-form-modal :is(input, textarea)::placeholder {
+    color: var(--shopping-muted);
+    opacity: 1;
+}
+
+.shopping-form-row,
+.shopping-image-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.shopping-form-row > :is(input, .shopping-select) {
+    flex: 1;
+    min-width: 0;
+}
+
+.shopping-select {
+    position: relative;
+}
+
+.shopping-select::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    right: 14px;
+    width: 6px;
+    height: 6px;
+    border-right: 1.5px solid var(--shopping-muted);
+    border-bottom: 1.5px solid var(--shopping-muted);
+    transform: translateY(-70%) rotate(45deg);
+    pointer-events: none;
+}
+
+.shopping-form-modal .shopping-select select {
+    appearance: none;
+    padding-inline-end: 32px;
+    cursor: pointer;
+}
+
+.shopping-image-row img {
+    width: 52px;
+    height: 52px;
+    border: 1px solid var(--shopping-line);
+    border-radius: 12px;
+    object-fit: cover;
+    background: var(--shopping-hover);
+}
+
+.shopping-form-modal .shopping-form-button {
+    appearance: none;
+    flex-shrink: 0;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 1px solid var(--shopping-line);
+    border-radius: 10px;
+    background: var(--shopping-surface);
+    color: var(--shopping-text);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.35;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.shopping-form-modal .modal-footer .shopping-form-button {
+    width: 100%;
+    padding: 8px 10px !important;
+}
+
+.shopping-form-modal .shopping-form-primary {
+    border-color: transparent;
+    background: var(--shopping-primary);
+    color: #fff;
+}
+
+@media (hover: hover) {
+    .shopping-form-modal .shopping-form-button:hover {
+        background: var(--shopping-hover);
+    }
+
+    .shopping-form-modal .shopping-form-primary:hover {
+        background: color-mix(in srgb, var(--shopping-primary) 88%, #000);
+    }
+}
+
+.shopping-form-modal :is(button, input, select, textarea):focus-visible {
+    outline: 2px solid var(--accent-color);
+    outline-offset: 2px;
+}
+
+.shopping-form-modal input[aria-invalid="true"] {
+    border-color: var(--shopping-error);
+}
+
+.shopping-form-error,
+.shopping-form-hint {
+    margin: 6px 0 0;
+    color: var(--shopping-muted);
+    font-size: 13px;
+    line-height: 1.45;
+}
+
+.shopping-form-error {
+    color: var(--shopping-error);
+}
+
+.shopping-form-error:empty {
+    margin: 0;
+}
+
+.shopping-variations {
+    padding-top: 14px;
+    border-top: 1px solid var(--shopping-line);
+}
+
+#add-product-variation-btn {
+    margin-top: 10px;
+}
+
+.shopping-variation {
+    margin-top: 12px;
+    padding: 12px 0 0;
+    border-top: 1px solid var(--shopping-line);
+}
+
+.shopping-variation-heading,
+.shopping-category-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.shopping-variation-heading {
+    margin-bottom: 8px;
+}
+
+.shopping-variation-heading .shopping-form-label {
+    margin: 0;
+}
+
+.shopping-variation-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 10px;
+}
+
+.shopping-variation > .form-group {
+    margin-bottom: 0;
+}
+
+.shopping-form-modal .shopping-form-danger {
+    color: var(--shopping-error);
+}
+
+.shopping-category-item {
+    padding: 8px 0;
+    border-top: 1px solid var(--shopping-line);
+    overflow-wrap: anywhere;
+}
