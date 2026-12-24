@@ -183,12 +183,12 @@ class MainActivity : AppCompatActivity() {
                 if (r === 'handled' || r === true) return 'handled';
               }
               var els = Array.prototype.slice.call(
-                document.querySelectorAll('button, [role="button"], a')
+                document.querySelectorAll('button, [role="button"], a, [class*="back"], [id*="back"], [onclick]')
               );
               var matches = els.filter(function(el) {
                 var rect = el.getBoundingClientRect();
                 if (rect.width < 8 || rect.height < 8) return false;
-                if (rect.top < 0 || rect.top > 160 || rect.left < 0 || rect.left > 160) return false;
+                if (rect.top < 0 || rect.top > 180 || rect.left < 0 || rect.left > 180) return false;
                 var style = window.getComputedStyle(el);
                 if (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity) === 0) return false;
 
@@ -198,10 +198,15 @@ class MainActivity : AppCompatActivity() {
                   (el.textContent || '')
                 ).trim();
                 var cls = typeof el.className === 'string' ? el.className : '';
+                var idStr = el.id || '';
+                var onclickStr = el.getAttribute('onclick') || '';
                 var hasBackIcon = !!el.querySelector(
-                  '[class*="chevron-left"], [class*="arrow-left"], [class*="back"]'
+                  '[class*="chevron-left"], [class*="arrow-left"], [class*="back"], svg'
                 );
-                var isBack = /返回|back|‹|←/i.test(label) || label === '<' || /back/i.test(cls) || hasBackIcon;
+                var isBack = /返回|back|‹|←|〈|＜/i.test(label) || label === '<'
+                  || /back/i.test(cls) || /back/i.test(idStr)
+                  || /back|showScreen/i.test(onclickStr)
+                  || (hasBackIcon && rect.top <= 120 && rect.left <= 90);
                 if (!isBack) return false;
 
                 var cx = rect.left + rect.width / 2;
