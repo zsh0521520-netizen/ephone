@@ -1,5 +1,5 @@
 ;(function () {
-  if (window.EPhoneMobileBackupFiles || window.EPhoneMobileFiles) return;
+  if (window.EPhoneMobileBackupFiles) return;
   function saveBlobWeb(blob, filename) {
     return new Promise(function (resolve, reject) {
       if (window.AndroidBlobBridge && typeof window.AndroidBlobBridge.saveBase64 === 'function') {
