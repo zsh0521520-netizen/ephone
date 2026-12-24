@@ -156,10 +156,43 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        webView.addJavascriptInterface(object {
+            @JavascriptInterface
+            fun saveBase64(b64: String, fileName: String, mimeType: String) {
+                runCatching {
+                    val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val cv = android.content.ContentValues().apply {
+                            put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
+                            put(android.provider.MediaStore.Downloads.MIME_TYPE, mimeType)
+                            put(android.provider.MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                        }
+                        val uri = contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)!!
+                        contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    } else {
+                        val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                        java.io.File(dir, fileName).writeBytes(bytes)
+                    }
+                    runOnUiThread { Toast.makeText(this@MainActivity, "已保存到 Download/" + fileName, Toast.LENGTH_LONG).show() }
+                }.onFailure { e ->
+                    runOnUiThread { Toast.makeText(this@MainActivity, "导出失败: " + e.message, Toast.LENGTH_LONG).show() }
+                }
+            }
+            @JavascriptInterface
+            fun onError(msg: String) {
+                runOnUiThread { Toast.makeText(this@MainActivity, "导出失败: " + msg, Toast.LENGTH_LONG).show() }
+            }
+        }, "AndroidBlobBridge")
         webView.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             runCatching {
                 if (url.startsWith("blob:") || url.startsWith("data:")) {
-                    Toast.makeText(this, "正在导出…", Toast.LENGTH_SHORT).show()
+                    val guessed = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType)
+                    val name = if (guessed.endsWith(".bin") || guessed == "downloadfile") "ephone-backup-" + System.currentTimeMillis() + ".zip" else guessed
+                    val u = url.replace("\\", "\\\\").replace("'", "\\'")
+                    val n = name.replace("\\", "\\\\").replace("'", "\\'")
+                    val m = (mimeType ?: "application/octet-stream").replace("'", "\\'")
+                    val js = "(function(){fetch('" + u + "').then(function(r){return r.blob();}).then(function(b){var fr=new FileReader();fr.onloadend=function(){var s=fr.result||'';var i=s.indexOf(',');window.AndroidBlobBridge.saveBase64(i>=0?s.substring(i+1):s,'" + n + "',b.type||'" + m + "');};fr.readAsDataURL(b);}).catch(function(e){window.AndroidBlobBridge.onError(String(e));});})();"
+                    webView.evaluateJavascript(js, null)
                     return@DownloadListener
                 }
                 val request = DownloadManager.Request(Uri.parse(url)).apply {
