@@ -1,3 +1,41 @@
+;(function () {
+  if (window.EPhoneMobileBackupFiles || window.EPhoneMobileFiles) return;
+  function saveBlobWeb(blob, filename) {
+    return new Promise(function (resolve, reject) {
+      if (window.AndroidBlobBridge && typeof window.AndroidBlobBridge.saveBase64 === 'function') {
+        var fr = new FileReader();
+        fr.onloadend = function () {
+          try {
+            var s = String(fr.result || '');
+            var i = s.indexOf(',');
+            window.AndroidBlobBridge.saveBase64(i >= 0 ? s.substring(i + 1) : s, filename || ('ephone-backup-' + Date.now() + '.zip'), blob.type || 'application/octet-stream');
+            resolve();
+          } catch (e) { reject(e); }
+        };
+        fr.onerror = function () { reject(fr.error || new Error('FileReader error')); };
+        fr.readAsDataURL(blob);
+        return;
+      }
+      var url = URL.createObjectURL(blob);
+      var link = Object.assign(document.createElement('a'), { href: url, download: filename || 'ephone-backup.zip' });
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+      resolve();
+    });
+  }
+  window.EPhoneMobileFiles = {
+    saveBlob: saveBlobWeb,
+    createWriteStream: function (filename) {
+      var chunks = [];
+      return new WritableStream({
+        write: function (chunk) { chunks.push(chunk); },
+        close: function () { return saveBlobWeb(new Blob(chunks), filename); }
+      });
+    }
+  };
+})();
   // ============================================================
   // 以下来自 script.js 第二段（原始行范围：54517~55595）
   // ============================================================
