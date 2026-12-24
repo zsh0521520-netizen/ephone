@@ -103,15 +103,21 @@ class MainActivity : AppCompatActivity() {
         setContentView(webView)
 
         webView.settings.apply {
-            useWideViewPort = true
-loadWithOverviewMode = true
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            databaseEnabled = true
-            mediaPlaybackRequiresUserGesture = false
-            allowFileAccess = false
-            userAgentString = "$userAgentString FloatShell/$VERSION"
-        }
+             webView.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+     webView.isVerticalScrollBarEnabled = false
+     webView.isHorizontalScrollBarEnabled = false
+     webView.settings.apply {
+         javaScriptEnabled = true
+         domStorageEnabled = true
+         databaseEnabled = true
+         mediaPlaybackRequiresUserGesture = false
+         allowFileAccess = false
+         setSupportZoom(false)
+         builtInZoomControls = false
+         displayZoomControls = false
+         textZoom = 100
+         userAgentString = "$userAgentString FloatShell/$VERSION"
+     }
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
 
