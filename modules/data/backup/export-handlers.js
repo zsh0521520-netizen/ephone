@@ -25,7 +25,7 @@
       resolve();
     });
   }
-  window.EPhoneMobileFiles = {
+  window.EPhoneMobileFiles = window.streamSaver = {
     saveBlob: saveBlobWeb,
     createWriteStream: function (filename) {
       var chunks = [];
