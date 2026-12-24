@@ -27,16 +27,11 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 
-/**
- * Float 小手机安卓壳：全屏 WebView 直接加载线上站点。
- * 网页每次部署即时生效，本壳只负责原生能力（推送长连接、文件上下行、外链）。
- */
 class MainActivity : AppCompatActivity() {
 
     companion object {
         val SITE_URL: String = BuildConfig.SITE_URL
         const val VERSION = "1.0.0"
-        /** 来电接听等场景的站内深链（必须以 SITE_URL 开头，否则忽略） */
         const val EXTRA_OPEN_URL = "open_url"
     }
 
@@ -58,9 +53,6 @@ class MainActivity : AppCompatActivity() {
         if (granted) PushService.start(this)
     }
 
-    // 网页侧 getUserMedia（通话按住说话、语音条录音、视频通话摄像头）触发的
-    // WebView 权限请求：先要系统运行时权限，拿到后再转授给页面。
-    // 不实现 onPermissionRequest 时 WebView 会静默拒绝，页面永远拿不到麦克风。
     private var pendingWebPermissionRequest: android.webkit.PermissionRequest? = null
 
     private val webPermissionLauncher = registerForActivityResult(
@@ -95,63 +87,35 @@ class MainActivity : AppCompatActivity() {
                 androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
         }
-        // 音量键默认调媒体流：WebView 里的语音条/TTS 都走媒体流播放，
-        // 不设的话短音频没在播时按键调的是铃声，用户感觉"音量键无效、声音巨大"
         volumeControlStream = AudioManager.STREAM_MUSIC
 
         webView = WebView(this)
         setContentView(webView)
 
+        webView.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+        webView.isVerticalScrollBarEnabled = false
+        webView.isHorizontalScrollBarEnabled = false
         webView.settings.apply {
-             webView.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
-     webView.isVerticalScrollBarEnabled = false
-     webView.isHorizontalScrollBarEnabled = false
-     webView.settings.apply {
-         javaScriptEnabled = true
-         domStorageEnabled = true
-         databaseEnabled = true
-         mediaPlaybackRequiresUserGesture = false
-         allowFileAccess = false
-         setSupportZoom(false)
-         builtInZoomControls = false
-         displayZoomControls = false
-         textZoom = 100
-         userAgentString = "$userAgentString FloatShell/$VERSION"
-     }
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            allowFileAccess = false
+            setSupportZoom(false)
+            builtInZoomControls = false
+            displayZoomControls = false
+            textZoom = 100
+            userAgentString = "$userAgentString FloatShell/$VERSION"
+        }
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
 
         webView.addJavascriptInterface(ShellBridge(), "AndroidShell")
 
         webView.webViewClient = object : WebViewClient() {
-            override fun onPageFinished(view: WebView, url: String?) {
-                super.onPageFinished(view, url)
-                val fullScreenJs = """
-                    (function() {
-                      var id = '__apk_fullscreen_css';
-                      var style = document.getElementById(id);
-                      if (!style) {
-                        style = document.createElement('style');
-                        style.id = id;
-                        document.head.appendChild(style);
-                      }
-                      style.textContent =
-                        ':root { --phone-screen-width: 100vw !important; --phone-screen-height: 100dvh !important; --phone-case-padding: 0px !important; --phone-case-border-size: 0px !important; --phone-frame-size: 0px !important; --phone-screen-radius: 0px !important; --phone-frame-radius: 0px !important; --phone-case-radius: 0px !important; }' +
-                        'html, body, .app-root { margin: 0 !important; padding: 0 !important; width: 100vw !important; height: 100dvh !important; overflow: hidden !important; }' +
-                        '.phone-shell-wrap, .phone-case, .phone-frame, .phone-shell { width: 100vw !important; max-width: 100vw !important; min-width: 0 !important; height: 100dvh !important; max-height: 100dvh !important; margin: 0 !important; padding: 0 !important; border: none !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; transform: none !important; }' +
-                        '.phone-shell { padding: 12px !important; }' +
-                        '.phone-shell.app-open-shell { padding: 0 !important; }' +
-                        '.phone-case::before, .phone-case::after, .phone-frame::before, .phone-frame::after { display: none !important; }';
-                      var wrap = document.querySelector('.phone-shell-wrap');
-                      if (wrap) wrap.setAttribute('data-hide-case', '1');
-                    })();
-                """.trimIndent()
-                view.evaluateJavascript(fullScreenJs, null)
-            }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url
                 val scheme = url.scheme ?: return false
-                // 站内导航留在壳里；http(s) 外链和自定义协议（shortcuts:// 等）交给系统
                 if (scheme == "http" || scheme == "https") {
                     if (url.host == Uri.parse(SITE_URL).host) return false
                     return runCatching {
@@ -192,11 +156,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // 备份导出等下载：交给系统下载管理器，落到公共下载目录
         webView.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             runCatching {
                 if (url.startsWith("blob:") || url.startsWith("data:")) {
-                    // blob/data 由页面内 JS 触发的 a[download] 处理；提示用户等待
                     Toast.makeText(this, "正在导出…", Toast.LENGTH_SHORT).show()
                     return@DownloadListener
                 }
@@ -214,7 +176,7 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-                val backScript = """
+        val backScript = """
             (function() {
               if (typeof window.__handleAndroidBack === 'function') {
                 var r = window.__handleAndroidBack();
@@ -265,17 +227,14 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        // 冷启动带深链（如来电接听）直接加载目标；否则加载首页
         webView.loadUrl(consumeOpenUrl(intent) ?: SITE_URL)
         // ensurePushService()
     }
 
-    /** singleTask：App 已在运行时（如全屏来电页接听）通过 onNewIntent 送达深链 */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         val target = consumeOpenUrl(intent) ?: return
-        // SPA 已加载：loadUrl 到同页 hash 只触发 hashchange，不会整页重载
         webView.loadUrl(target)
     }
 
@@ -302,12 +261,10 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    /** 暴露给网页的原生桥（网页侧可用 window.AndroidShell 特性检测壳环境）。 */
     inner class ShellBridge {
         @JavascriptInterface
         fun getVersion(): String = VERSION
 
-        /** 打开本应用的系统设置页（引导用户关电池限制、开自启动）。 */
         @JavascriptInterface
         fun openAppSettings() {
             runCatching {
@@ -318,7 +275,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        /** 请求忽略电池优化（保活关键一步）。 */
         @SuppressLint("BatteryLife")
         @JavascriptInterface
         fun requestIgnoreBatteryOptimization() {
