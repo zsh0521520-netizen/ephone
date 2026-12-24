@@ -187,7 +187,7 @@ class MainActivity : AppCompatActivity() {
             runCatching {
                 if (url.startsWith("blob:") || url.startsWith("data:")) {
                     val guessed = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType)
-                    val name = if (guessed.endsWith(".bin") || guessed == "downloadfile") "ephone-backup-" + System.currentTimeMillis() + ".zip" else guessed
+                    val name = if (guessed.endsWith(".bin") || guessed == "downloadfile") "ovo-backup-" + System.currentTimeMillis() + ".zip" else guessed
                     val u = url.replace("\\", "\\\\").replace("'", "\\'")
                     val n = name.replace("\\", "\\\\").replace("'", "\\'")
                     val m = (mimeType ?: "application/octet-stream").replace("'", "\\'")
